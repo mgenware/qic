@@ -88,7 +88,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		outdir = args[2]
 	}
-	outputs, err := planOutputs(inputs, format, outdir)
+	outputs, err := planOutputs(inputs, format, outdir, *size, quality)
 	if err != nil {
 		return err
 	}
@@ -258,7 +258,7 @@ func escapeGlobPath(path string) string {
 	return escaped.String()
 }
 
-func planOutputs(inputs []string, format, outdir string) ([]string, error) {
+func planOutputs(inputs []string, format, outdir, size, quality string) ([]string, error) {
 	if outdir != "" {
 		info, err := os.Stat(outdir)
 		if err != nil {
@@ -281,7 +281,14 @@ func planOutputs(inputs []string, format, outdir string) ([]string, error) {
 	outputs := make([]string, len(inputs))
 	seen := make(map[string]bool)
 	for i, input := range inputs {
-		name := strings.TrimSuffix(filepath.Base(input), filepath.Ext(input)) + "." + format
+		base := strings.TrimSuffix(filepath.Base(input), filepath.Ext(input))
+		if size != "" {
+			base += "_" + size
+		}
+		if quality != "" && (format == "avif" || format == "jpeg") {
+			base += "_q" + quality
+		}
+		name := base + "." + format
 		path := filepath.Join(filepath.Dir(input), name)
 		if outdir != "" {
 			path = filepath.Join(outdir, name)

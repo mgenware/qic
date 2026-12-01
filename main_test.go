@@ -188,6 +188,34 @@ func TestSizeArguments(t *testing.T) {
 	}
 }
 
+func TestOutputNamesIncludeOptions(t *testing.T) {
+	installFakeEncoder(t, "magick", fakeMagick)
+	dir := t.TempDir()
+	input := filepath.Join(dir, "photo.png")
+	writeFile(t, input, "source")
+
+	tests := []struct {
+		name   string
+		args   []string
+		output string
+	}{
+		{"size", []string{"-size", "100x", "webp", input}, "photo_100x.webp"},
+		{"size and quality", []string{"-size", "100x100", "-q", "85", "jpeg", input}, "photo_100x100_q85.jpeg"},
+		{"quality only", []string{"-q", "85", "avif", input}, "photo_q85.avif"},
+		{"no options", []string{"webp", input}, "photo.webp"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := run(tt.args, io.Discard, &bytes.Buffer{}); err != nil {
+				t.Fatal(err)
+			}
+			if got := readFile(t, filepath.Join(dir, tt.output)); got != "converted" {
+				t.Fatalf("output = %q", got)
+			}
+		})
+	}
+}
+
 func TestGlobAndOutputDirectory(t *testing.T) {
 	installFakeEncoder(t, "magick", fakeMagick)
 	dir := t.TempDir()
@@ -454,7 +482,11 @@ func TestRealResize(t *testing.T) {
 				if err := run(args, io.Discard, &stderr); err != nil {
 					t.Fatalf("%v: %s", err, &stderr)
 				}
-				output, err := exec.Command(magick, "identify", "-format", "%wx%h", filepath.Join(dir, "input."+format)).CombinedOutput()
+				name := "input_" + tt.size
+				if format == "avif" || format == "jpeg" {
+					name += "_q80"
+				}
+				output, err := exec.Command(magick, "identify", "-format", "%wx%h", filepath.Join(dir, name+"."+format)).CombinedOutput()
 				if err != nil {
 					t.Fatalf("identify output: %v: %s", err, output)
 				}
