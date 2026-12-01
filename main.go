@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-const usage = `Usage: qic [-size geometry] [-q quality] [-to format] <input> [outdir]
+const usage = `Usage: qic [-size geometry] [-q quality] [-to format] <input> [output]
 
 Formats:
   webp  lossless WebP, maximum standard compression effort
@@ -33,7 +33,8 @@ ImageMagick's default quality is used.
 Input is a file or a glob pattern. Quote glob patterns to prevent shell expansion.
 Use **/ to match zero or more directory levels (without following symlinked directories).
 By default, output files are saved alongside their inputs. If specified,
-outdir must be an existing directory.
+output may be an existing directory or, for one input, a file path.
+The output file's parent directory must already exist.
 `
 
 func main() {
@@ -82,12 +83,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	outdir := ""
+	output := ""
 	if len(args) == 2 {
 		if args[1] == "" {
-			return errors.New("outdir must not be empty")
+			return errors.New("output must not be empty")
 		}
-		outdir = args[1]
+		output = args[1]
 	}
 	formats := make([]string, len(inputs))
 	for i, input := range inputs {
@@ -107,7 +108,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 			return errors.New("-q is only supported for avif and jpeg; webp, jxl, and png are always lossless")
 		}
 	}
-	outputs, err := planOutputs(inputs, formats, format == "", outdir, *size, quality)
+	outputs, err := planOutputs(inputs, formats, format == "", output, *size, quality)
 	if err != nil {
 		return err
 	}
@@ -281,14 +282,19 @@ func escapeGlobPath(path string) string {
 	return escaped.String()
 }
 
-func planOutputs(inputs, formats []string, preserveExtension bool, outdir, size, quality string) ([]string, error) {
-	if outdir != "" {
-		info, err := os.Stat(outdir)
-		if err != nil {
-			return nil, fmt.Errorf("inspect output directory %q: %w", outdir, err)
-		}
-		if !info.IsDir() {
-			return nil, fmt.Errorf("outdir %q must be an existing directory", outdir)
+func planOutputs(inputs, formats []string, preserveExtension bool, output, size, quality string) ([]string, error) {
+	outdir, outfile := "", ""
+	if output != "" {
+		info, err := os.Stat(output)
+		switch {
+		case err == nil && info.IsDir():
+			outdir = output
+		case err != nil && !errors.Is(err, os.ErrNotExist):
+			return nil, fmt.Errorf("inspect output %q: %w", output, err)
+		case len(inputs) != 1 || os.IsPathSeparator(output[len(output)-1]):
+			return nil, fmt.Errorf("output %q must be an existing directory for multiple inputs or directory paths", output)
+		default:
+			outfile = output
 		}
 	}
 
@@ -319,6 +325,8 @@ func planOutputs(inputs, formats []string, preserveExtension bool, outdir, size,
 		path := filepath.Join(filepath.Dir(input), name)
 		if outdir != "" {
 			path = filepath.Join(outdir, name)
+		} else if outfile != "" {
+			path = outfile
 		}
 		absolute, err := filepath.Abs(path)
 		if err != nil {

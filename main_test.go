@@ -365,6 +365,37 @@ func TestSingleInputOutputDirectory(t *testing.T) {
 	}
 }
 
+func TestSingleInputOutputFile(t *testing.T) {
+	installFakeEncoder(t, "magick", "printf '%s\\n' \"$@\" > \"$QIC_LOG\"\n"+fakeMagick)
+	dir := t.TempDir()
+	t.Setenv("QIC_LOG", filepath.Join(dir, "args.log"))
+	input := filepath.Join(dir, "photo.png")
+	writeFile(t, input, "source")
+	outdir := filepath.Join(dir, "android")
+	if err := os.Mkdir(outdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(outdir, "play.png")
+	for _, selection := range []string{input, filepath.Join(dir, "*.png")} {
+		var stdout bytes.Buffer
+		if err := run([]string{"-size", "512", selection, output}, &stdout, &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := readFile(t, output); got != "converted" {
+			t.Fatalf("output = %q", got)
+		}
+		if !strings.HasSuffix(stdout.String(), " "+output+"\n") {
+			t.Fatalf("report = %q", stdout.String())
+		}
+		if args := readFile(t, filepath.Join(dir, "args.log")); !strings.Contains(args, "-resize\n512>\n") {
+			t.Fatalf("missing resize arguments: %q", args)
+		}
+	}
+	if got := readFile(t, input); got != "source" {
+		t.Fatalf("input changed: %q", got)
+	}
+}
+
 func TestRunErrors(t *testing.T) {
 	dir := t.TempDir()
 	input := filepath.Join(dir, "photo.png")
@@ -386,13 +417,14 @@ func TestRunErrors(t *testing.T) {
 		{"invalid glob", []string{"-to", "webp", filepath.Join(dir, "[")}, "invalid input glob"},
 		{"directory input", []string{"-to", "webp", dir}, "not a regular file"},
 		{"multiple output not directory", []string{"-to", "webp", filepath.Join(dir, "photo.*"), input}, "existing directory"},
-		{"single output not directory", []string{"-to", "webp", input, second}, "existing directory"},
-		{"missing output directory", []string{"-to", "webp", input, filepath.Join(dir, "missing")}, "inspect output directory"},
+		{"missing batch output directory", []string{"-to", "webp", filepath.Join(dir, "photo.*"), filepath.Join(dir, "missing")}, "existing directory"},
+		{"missing output directory with separator", []string{"-to", "webp", input, filepath.Join(dir, "missing") + string(filepath.Separator)}, "existing directory"},
+		{"explicit output is input", []string{"-to", "webp", input, input}, "would overwrite input"},
 		{"colliding outputs", []string{"-to", "webp", filepath.Join(dir, "photo.*")}, "multiple inputs map"},
 		{"overwrite input", []string{"-to", "webp", sameFormat, dir}, "would overwrite input"},
 		{"png overwrite input", []string{"-to", "png", input}, "would overwrite input"},
 		{"inferred overwrite input", []string{input}, "would overwrite input"},
-		{"empty output", []string{"-to", "webp", input, ""}, "outdir must not be empty"},
+		{"empty output", []string{"-to", "webp", input, ""}, "output must not be empty"},
 		{"missing size", []string{"-size"}, "flag needs an argument"},
 		{"unknown flag", []string{"-unknown", "-to", "webp", input}, "flag provided but not defined"},
 		{"missing quality", []string{"-q"}, "flag needs an argument"},
@@ -573,6 +605,17 @@ func TestRealResize(t *testing.T) {
 			t.Fatalf("%v: %s", err, &stderr)
 		}
 		output, err := exec.Command(magick, "identify", "-format", "%wx%h", filepath.Join(dir, "input_100x.png")).CombinedOutput()
+		if err != nil || string(output) != "100x50" {
+			t.Fatalf("dimensions = %q, error = %v", output, err)
+		}
+	})
+	t.Run("explicit output file", func(t *testing.T) {
+		var stderr bytes.Buffer
+		path := filepath.Join(dir, "custom.png")
+		if err := run([]string{"-size", "100x", input, path}, io.Discard, &stderr); err != nil {
+			t.Fatalf("%v: %s", err, &stderr)
+		}
+		output, err := exec.Command(magick, "identify", "-format", "%wx%h", path).CombinedOutput()
 		if err != nil || string(output) != "100x50" {
 			t.Fatalf("dimensions = %q, error = %v", output, err)
 		}

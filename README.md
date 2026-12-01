@@ -37,7 +37,7 @@ is in your `PATH`. Alternatively, build from a local checkout with
 ## Usage
 
 ```text
-Usage: qic [-size geometry] [-q quality] [-to format] <input> [outdir]
+Usage: qic [-size geometry] [-q quality] [-to format] <input> [output]
 
 Formats:
   webp  lossless WebP, maximum standard compression effort
@@ -57,12 +57,16 @@ ImageMagick's default quality is used.
 Input is a file or a glob pattern. Quote glob patterns to prevent shell expansion.
 Use **/ to match zero or more directory levels (without following symlinked directories).
 By default, output files are saved alongside their inputs. If specified,
-outdir must be an existing directory.
+output may be an existing directory or, for one input, a file path.
+The output file's parent directory must already exist.
 ```
 
 Without `-to`, each output keeps its input's extension. Inputs with unsupported
 extensions require `-to`. Output paths never overwrite an input; use `-size`,
 `-q` (for JPEG or AVIF), or a different output directory when keeping the format.
+An explicit output file path is used as written, without adding option suffixes.
+The output format still comes from `-to` or the input extension, not the output
+extension. Multiple inputs require an existing output directory.
 
 ## Examples
 
@@ -81,6 +85,9 @@ qic -to jxl 'photos/**/*.webp'
 
 # Save a converted file in an existing output directory.
 qic -to webp photo.png converted/
+
+# Save a resized image to a specific file.
+qic -size 512 photo.png converted/play.png
 
 # Limit the output width to 100 pixels.
 qic -size 100x photo.png
