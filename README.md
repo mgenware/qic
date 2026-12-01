@@ -13,12 +13,14 @@ opinionated settings, powered by ImageMagick.
 | ------ | ------------------------------------ |
 | `webp` | Lossless, maximum compression effort |
 | `jxl`  | Lossless, maximum compression effort |
+| `png`  | Lossless, maximum compression effort |
 | `avif` | Use `-q` to set quality              |
 | `jpeg` | Use `-q` to set quality              |
 
 WebP and JPEG XL use `-quality 100` for lossless encoding, with
-`webp:method=6` for WebP and `jxl:effort=9` for JPEG XL. Maximum effort
-can make conversion slower.
+`webp:method=6` for WebP and `jxl:effort=9` for JPEG XL. PNG uses
+`png:compression-level=9` and adaptive filtering (`png:compression-filter=5`).
+Maximum effort can make conversion slower.
 
 ## Installation
 
@@ -40,6 +42,7 @@ Usage: qic [-size geometry] [-q quality] <format> <input> [outdir]
 Formats:
   webp  lossless WebP, maximum standard compression effort
   jxl   lossless JPEG XL, maximum standard compression effort
+  png   lossless PNG, maximum standard compression effort
   avif  AVIF, use -q to set quality
   jpeg  JPEG, use -q to set quality
 
@@ -60,6 +63,9 @@ outdir must be an existing directory.
 ```sh
 # Convert a PNG to WebP alongside the original.
 qic webp photo.png
+
+# Convert a WebP to lossless PNG.
+qic png photo.webp
 
 # Convert PNGs in photos/ to JPEG XL in converted/.
 qic jxl 'photos/*.png' converted/

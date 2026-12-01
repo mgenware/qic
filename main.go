@@ -18,6 +18,7 @@ const usage = `Usage: qic [-size geometry] [-q quality] <format> <input> [outdir
 Formats:
   webp  lossless WebP, maximum standard compression effort
   jxl   lossless JPEG XL, maximum standard compression effort
+  png   lossless PNG, maximum standard compression effort
   avif  AVIF, use -q to set quality
   jpeg  JPEG, use -q to set quality
 
@@ -67,14 +68,16 @@ func run(args []string, stdout, stderr io.Writer) error {
 
 	format := args[0]
 	switch format {
-	case "webp", "jxl":
+	case "webp", "jxl", "png":
 		if quality != "" {
-			return errors.New("-q is only supported for avif and jpeg; webp and jxl are always lossless")
+			return errors.New("-q is only supported for avif and jpeg; webp, jxl, and png are always lossless")
 		}
-		quality = "100"
+		if format != "png" {
+			quality = "100"
+		}
 	case "avif", "jpeg":
 	default:
-		return fmt.Errorf("unsupported format %q (expected webp, jxl, avif, or jpeg)", format)
+		return fmt.Errorf("unsupported format %q (expected webp, jxl, png, avif, or jpeg)", format)
 	}
 
 	inputs, err := findInputs(args[1])
@@ -343,6 +346,8 @@ func convert(encoder, format, input, output, size, quality string, stderr io.Wri
 		args = append(args, "-define", "webp:lossless=true", "-define", "webp:exact=true", "-define", "webp:method=6")
 	case "jxl":
 		args = append(args, "-define", "jxl:effort=9")
+	case "png":
+		args = append(args, "-define", "png:compression-level=9", "-define", "png:compression-filter=5")
 	}
 	args = append(args, tempPath)
 	cmd := exec.Command(encoder, args...)

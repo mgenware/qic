@@ -54,6 +54,7 @@ func TestRunConversions(t *testing.T) {
 	}{
 		{"webp", []string{"-quality", "100", "-define", "webp:lossless=true", "-define", "webp:exact=true", "-define", "webp:method=6"}},
 		{"jxl", []string{"-quality", "100", "-define", "jxl:effort=9"}},
+		{"png", []string{"-define", "png:compression-level=9", "-define", "png:compression-filter=5"}},
 		{"avif", []string{}},
 		{"jpeg", []string{}},
 	}
@@ -63,7 +64,7 @@ func TestRunConversions(t *testing.T) {
 			dir := t.TempDir()
 			log := filepath.Join(dir, "args.log")
 			t.Setenv("QIC_LOG", log)
-			input := filepath.Join(dir, "photo.png")
+			input := filepath.Join(dir, "photo.source")
 			output := filepath.Join(dir, "photo."+tt.format)
 			writeFile(t, input, "source")
 			writeFile(t, output, "old")
@@ -167,14 +168,14 @@ func TestQualityArguments(t *testing.T) {
 }
 
 func TestSizeArguments(t *testing.T) {
-	for _, format := range []string{"webp", "jxl"} {
+	for _, format := range []string{"webp", "jxl", "png"} {
 		for _, size := range []string{"100x", "x100", "100x100"} {
 			t.Run(format+"/"+size, func(t *testing.T) {
 				installFakeEncoder(t, "magick", "printf '%s\\n' \"$@\" > \"$QIC_LOG\"\n"+fakeMagick)
 				dir := t.TempDir()
 				log := filepath.Join(dir, "args.log")
 				t.Setenv("QIC_LOG", log)
-				input := filepath.Join(dir, "input.png")
+				input := filepath.Join(dir, "input.source")
 				writeFile(t, input, "source")
 				if err := run([]string{"-size", size, format, input}, io.Discard, &bytes.Buffer{}); err != nil {
 					t.Fatal(err)
@@ -318,7 +319,7 @@ func TestRunErrors(t *testing.T) {
 		want string
 	}{
 		{"usage", nil, "Usage:"},
-		{"format", []string{"png", input}, "unsupported format"},
+		{"format", []string{"gif", input}, "unsupported format"},
 		{"missing input", []string{"webp", filepath.Join(dir, "*.missing")}, "no files match"},
 		{"invalid glob", []string{"webp", filepath.Join(dir, "[")}, "invalid input glob"},
 		{"directory input", []string{"webp", dir}, "not a regular file"},
@@ -327,6 +328,7 @@ func TestRunErrors(t *testing.T) {
 		{"missing output directory", []string{"webp", input, filepath.Join(dir, "missing")}, "inspect output directory"},
 		{"colliding outputs", []string{"webp", filepath.Join(dir, "photo.*")}, "multiple inputs map"},
 		{"overwrite input", []string{"webp", sameFormat, dir}, "would overwrite input"},
+		{"png overwrite input", []string{"png", input}, "would overwrite input"},
 		{"empty output", []string{"webp", input, ""}, "outdir must not be empty"},
 		{"missing size", []string{"-size"}, "flag needs an argument"},
 		{"unknown flag", []string{"-unknown", "webp", input}, "flag provided but not defined"},
@@ -338,6 +340,7 @@ func TestRunErrors(t *testing.T) {
 		{"nonnumeric quality", []string{"-q", "high", "jpeg", input}, "quality must be an integer between 0 and 100"},
 		{"webp quality", []string{"-q", "80", "webp", input}, "-q is only supported for avif and jpeg"},
 		{"jxl quality", []string{"-q", "100", "jxl", input}, "-q is only supported for avif and jpeg"},
+		{"png quality", []string{"-q", "100", "png", input}, "-q is only supported for avif and jpeg"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -393,7 +396,7 @@ func TestLiteralGlobCharacters(t *testing.T) {
 }
 
 func TestRealLossless(t *testing.T) {
-	for _, format := range []string{"webp", "jxl"} {
+	for _, format := range []string{"webp", "jxl", "png"} {
 		t.Run(format, func(t *testing.T) {
 			testRealLossless(t, format)
 		})
@@ -423,11 +426,15 @@ func testRealLossless(t *testing.T, format string) {
 		t.Fatal(err)
 	}
 	var stderr bytes.Buffer
-	if err := run([]string{format, input}, io.Discard, &stderr); err != nil {
+	outdir := filepath.Join(dir, "out")
+	if err := os.Mkdir(outdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{format, input, outdir}, io.Discard, &stderr); err != nil {
 		t.Fatalf("%v: %s", err, &stderr)
 	}
 	decodedPath := filepath.Join(dir, "decoded.png")
-	cmd := exec.Command(magick, filepath.Join(dir, "input."+format), decodedPath)
+	cmd := exec.Command(magick, filepath.Join(outdir, "input."+format), decodedPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("decode: %v: %s", err, output)
 	}
@@ -470,7 +477,7 @@ func TestRealResize(t *testing.T) {
 		{"400x400", "200x100"},
 		{"400x50", "100x50"},
 	}
-	for _, format := range []string{"webp", "jxl", "avif", "jpeg"} {
+	for _, format := range []string{"webp", "jxl", "png", "avif", "jpeg"} {
 		for _, tt := range tests {
 			t.Run(format+"/"+tt.size, func(t *testing.T) {
 				var stderr bytes.Buffer
