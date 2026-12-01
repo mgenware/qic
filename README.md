@@ -37,7 +37,7 @@ is in your `PATH`. Alternatively, build from a local checkout with
 ## Usage
 
 ```text
-Usage: qic [-size geometry] [-q quality] <format> <input> [outdir]
+Usage: qic [-size geometry] [-q quality] [-to format] <input> [outdir]
 
 Formats:
   webp  lossless WebP, maximum standard compression effort
@@ -47,6 +47,8 @@ Formats:
   jpeg  JPEG, use -q to set quality
 
 Requires ImageMagick 7's magick in PATH with support for the selected format.
+Optional -to format selects the output format; otherwise each input's format
+is inferred from its extension (including .jpg for JPEG).
 Optional -size geometry (e.g. 100x, x100, 100x100) is passed to magick -resize
 with > appended to fit the specified dimensions without ever upscaling.
 Optional -q quality (0-100) applies only to AVIF and JPEG; if omitted,
@@ -58,36 +60,40 @@ By default, output files are saved alongside their inputs. If specified,
 outdir must be an existing directory.
 ```
 
+Without `-to`, each output keeps its input's extension. Inputs with unsupported
+extensions require `-to`. Output paths never overwrite an input; use `-size`,
+`-q` (for JPEG or AVIF), or a different output directory when keeping the format.
+
 ## Examples
 
 ```sh
 # Convert a PNG to WebP alongside the original.
-qic webp photo.png
+qic -to webp photo.png
 
 # Convert a WebP to lossless PNG.
-qic png photo.webp
+qic -to png photo.webp
 
 # Convert PNGs in photos/ to JPEG XL in converted/.
-qic jxl 'photos/*.png' converted/
+qic -to jxl 'photos/*.png' converted/
 
 # Convert WebP files recursively to JPEG XL alongside their originals.
-qic jxl 'photos/**/*.webp'
+qic -to jxl 'photos/**/*.webp'
 
 # Save a converted file in an existing output directory.
-qic webp photo.png converted/
+qic -to webp photo.png converted/
 
 # Limit the output width to 100 pixels.
-qic -size 100x webp photo.png
+qic -size 100x photo.png
 
 # Limit the output height to 100 pixels.
-qic -size x100 jxl 'photos/*.png' converted/
+qic -size x100 -to jxl 'photos/*.png' converted/
 
 # Fit the output within 100 by 100 pixels.
-qic -size 100x100 webp photo.png
+qic -size 100x100 -to webp photo.png
 
 # Convert to AVIF with quality 80.
-qic -q 80 avif photo.png
+qic -q 80 -to avif photo.png
 
 # Resize and convert to JPEG with quality 85.
-qic -size 100x100 -q 85 jpeg photo.png converted/
+qic -size 100x100 -q 85 -to jpeg photo.png converted/
 ```

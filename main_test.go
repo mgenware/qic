@@ -70,7 +70,7 @@ func TestRunConversions(t *testing.T) {
 			writeFile(t, output, "old")
 
 			var stderr bytes.Buffer
-			if err := run([]string{tt.format, input}, io.Discard, &stderr); err != nil {
+			if err := run([]string{"-to", tt.format, input}, io.Discard, &stderr); err != nil {
 				t.Fatal(err)
 			}
 			if got := readFile(t, output); got != "converted" {
@@ -112,7 +112,7 @@ esac
 	}
 
 	var stdout, stderr bytes.Buffer
-	if err := run([]string{"jxl", filepath.Join(dir, "*.png")}, &stdout, &stderr); err != nil {
+	if err := run([]string{"-to", "jxl", filepath.Join(dir, "*.png")}, &stdout, &stderr); err != nil {
 		t.Fatalf("%v: %s", err, &stderr)
 	}
 	want := "\x1b[32m-12%\x1b[0m " + filepath.Join(dir, "decrease.jxl") + "\n" +
@@ -135,7 +135,7 @@ func TestReportWriteFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer writer.Close()
-	err := run([]string{"webp", input}, writer, &bytes.Buffer{})
+	err := run([]string{"-to", "webp", input}, writer, &bytes.Buffer{})
 	if !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatalf("error = %v, want closed pipe", err)
 	}
@@ -154,7 +154,7 @@ func TestQualityArguments(t *testing.T) {
 				t.Setenv("QIC_LOG", log)
 				input := filepath.Join(dir, "input.png")
 				writeFile(t, input, "source")
-				if err := run([]string{"-q", quality, "-size", "100x", format, input}, io.Discard, &bytes.Buffer{}); err != nil {
+				if err := run([]string{"-q", quality, "-size", "100x", "-to", format, input}, io.Discard, &bytes.Buffer{}); err != nil {
 					t.Fatal(err)
 				}
 				args := strings.Split(strings.TrimSpace(readFile(t, log)), "\n")
@@ -177,7 +177,7 @@ func TestSizeArguments(t *testing.T) {
 				t.Setenv("QIC_LOG", log)
 				input := filepath.Join(dir, "input.source")
 				writeFile(t, input, "source")
-				if err := run([]string{"-size", size, format, input}, io.Discard, &bytes.Buffer{}); err != nil {
+				if err := run([]string{"-size", size, "-to", format, input}, io.Discard, &bytes.Buffer{}); err != nil {
 					t.Fatal(err)
 				}
 				args := strings.Split(strings.TrimSpace(readFile(t, log)), "\n")
@@ -200,10 +200,11 @@ func TestOutputNamesIncludeOptions(t *testing.T) {
 		args   []string
 		output string
 	}{
-		{"size", []string{"-size", "100x", "webp", input}, "photo_100x.webp"},
-		{"size and quality", []string{"-size", "100x100", "-q", "85", "jpeg", input}, "photo_100x100_q85.jpeg"},
-		{"quality only", []string{"-q", "85", "avif", input}, "photo_q85.avif"},
-		{"no options", []string{"webp", input}, "photo.webp"},
+		{"size", []string{"-size", "100x", "-to", "webp", input}, "photo_100x.webp"},
+		{"size and quality", []string{"-size", "100x100", "-q", "85", "-to", "jpeg", input}, "photo_100x100_q85.jpeg"},
+		{"quality only", []string{"-q", "85", "-to", "avif", input}, "photo_q85.avif"},
+		{"format only", []string{"-to", "webp", input}, "photo.webp"},
+		{"inferred format", []string{"-size", "100x", input}, "photo_100x.png"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -217,6 +218,65 @@ func TestOutputNamesIncludeOptions(t *testing.T) {
 	}
 }
 
+func TestInferredFormats(t *testing.T) {
+	installFakeEncoder(t, "magick", "printf '%s\\n' \"$@\" >> \"$QIC_LOG\"\n"+fakeMagick)
+	dir := t.TempDir()
+	log := filepath.Join(dir, "args.log")
+	t.Setenv("QIC_LOG", log)
+	for _, name := range []string{"a.PNG", "b.jpg", "c.jpeg", "d.webp", "e.jxl", "f.avif"} {
+		writeFile(t, filepath.Join(dir, name), "source")
+	}
+	if err := run([]string{"-size", "100x", filepath.Join(dir, "*.*")}, io.Discard, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a_100x.PNG", "b_100x.jpg", "c_100x.jpeg", "d_100x.webp", "e_100x.jxl", "f_100x.avif"} {
+		if got := readFile(t, filepath.Join(dir, name)); got != "converted" {
+			t.Fatalf("%s = %q", name, got)
+		}
+	}
+	args := readFile(t, log)
+	for _, option := range []string{"png:compression-level=9", "webp:lossless=true", "jxl:effort=9"} {
+		if !strings.Contains(args, option) {
+			t.Errorf("missing %q in encoder arguments: %q", option, args)
+		}
+	}
+}
+
+func TestInferredFormatQualityAndValidation(t *testing.T) {
+	installFakeEncoder(t, "magick", "printf '%s\\n' \"$@\" >> \"$QIC_LOG\"\n"+fakeMagick)
+	dir := t.TempDir()
+	log := filepath.Join(dir, "encoder.log")
+	t.Setenv("QIC_LOG", log)
+	jpg := filepath.Join(dir, "photo.jpg")
+	writeFile(t, jpg, "source")
+	if err := run([]string{"-q", "80", jpg}, io.Discard, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(dir, "photo_q80.jpg")); got != "converted" {
+		t.Fatalf("output = %q", got)
+	}
+	if args := readFile(t, log); !strings.Contains(args, "-quality\n80\n") {
+		t.Fatalf("missing JPEG quality in encoder arguments: %q", args)
+	}
+
+	mixed := t.TempDir()
+	writeFile(t, filepath.Join(mixed, "a.jpg"), "source")
+	writeFile(t, filepath.Join(mixed, "b.png"), "source")
+	err := run([]string{"-q", "80", filepath.Join(mixed, "*")}, io.Discard, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "-q is only supported") {
+		t.Fatalf("mixed quality error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(mixed, "a_q80.jpg")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected output from invalid batch: %v", err)
+	}
+	unknown := filepath.Join(mixed, "c.gif")
+	writeFile(t, unknown, "source")
+	err = run([]string{"-size", "100x", unknown}, io.Discard, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "cannot infer supported output format") {
+		t.Fatalf("unknown format error = %v", err)
+	}
+}
+
 func TestGlobAndOutputDirectory(t *testing.T) {
 	installFakeEncoder(t, "magick", fakeMagick)
 	dir := t.TempDir()
@@ -227,7 +287,7 @@ func TestGlobAndOutputDirectory(t *testing.T) {
 	for _, name := range []string{"a.png", "b.png"} {
 		writeFile(t, filepath.Join(dir, name), "source")
 	}
-	if err := run([]string{"webp", filepath.Join(dir, "*.png"), out}, io.Discard, &bytes.Buffer{}); err != nil {
+	if err := run([]string{"-to", "webp", filepath.Join(dir, "*.png"), out}, io.Discard, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"a.webp", "b.webp"} {
@@ -262,7 +322,7 @@ func TestRecursiveGlob(t *testing.T) {
 		if len(inputs) != 5 {
 			t.Fatalf("pattern %q matched %v, want 5 files", pattern, inputs)
 		}
-		if err := run([]string{"jxl", pattern}, io.Discard, &bytes.Buffer{}); err != nil {
+		if err := run([]string{"-to", "jxl", pattern}, io.Discard, &bytes.Buffer{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -293,7 +353,7 @@ func TestSingleInputOutputDirectory(t *testing.T) {
 	input := filepath.Join(dir, "photo.png")
 	writeFile(t, input, "source")
 	for _, selection := range []string{input, filepath.Join(dir, "*.png")} {
-		if err := run([]string{"webp", selection, out}, io.Discard, &bytes.Buffer{}); err != nil {
+		if err := run([]string{"-to", "webp", selection, out}, io.Discard, &bytes.Buffer{}); err != nil {
 			t.Fatal(err)
 		}
 		if got := readFile(t, filepath.Join(out, "photo.webp")); got != "converted" {
@@ -319,28 +379,32 @@ func TestRunErrors(t *testing.T) {
 		want string
 	}{
 		{"usage", nil, "Usage:"},
-		{"format", []string{"gif", input}, "unsupported format"},
-		{"missing input", []string{"webp", filepath.Join(dir, "*.missing")}, "no files match"},
-		{"invalid glob", []string{"webp", filepath.Join(dir, "[")}, "invalid input glob"},
-		{"directory input", []string{"webp", dir}, "not a regular file"},
-		{"multiple output not directory", []string{"webp", filepath.Join(dir, "photo.*"), input}, "existing directory"},
-		{"single output not directory", []string{"webp", input, second}, "existing directory"},
-		{"missing output directory", []string{"webp", input, filepath.Join(dir, "missing")}, "inspect output directory"},
-		{"colliding outputs", []string{"webp", filepath.Join(dir, "photo.*")}, "multiple inputs map"},
-		{"overwrite input", []string{"webp", sameFormat, dir}, "would overwrite input"},
-		{"png overwrite input", []string{"png", input}, "would overwrite input"},
-		{"empty output", []string{"webp", input, ""}, "outdir must not be empty"},
+		{"format", []string{"-to", "gif", input}, "unsupported format"},
+		{"empty format", []string{"-to", "", input}, "unsupported format"},
+		{"missing format", []string{"-to"}, "flag needs an argument"},
+		{"missing input", []string{"-to", "webp", filepath.Join(dir, "*.missing")}, "no files match"},
+		{"invalid glob", []string{"-to", "webp", filepath.Join(dir, "[")}, "invalid input glob"},
+		{"directory input", []string{"-to", "webp", dir}, "not a regular file"},
+		{"multiple output not directory", []string{"-to", "webp", filepath.Join(dir, "photo.*"), input}, "existing directory"},
+		{"single output not directory", []string{"-to", "webp", input, second}, "existing directory"},
+		{"missing output directory", []string{"-to", "webp", input, filepath.Join(dir, "missing")}, "inspect output directory"},
+		{"colliding outputs", []string{"-to", "webp", filepath.Join(dir, "photo.*")}, "multiple inputs map"},
+		{"overwrite input", []string{"-to", "webp", sameFormat, dir}, "would overwrite input"},
+		{"png overwrite input", []string{"-to", "png", input}, "would overwrite input"},
+		{"inferred overwrite input", []string{input}, "would overwrite input"},
+		{"empty output", []string{"-to", "webp", input, ""}, "outdir must not be empty"},
 		{"missing size", []string{"-size"}, "flag needs an argument"},
-		{"unknown flag", []string{"-unknown", "webp", input}, "flag provided but not defined"},
+		{"unknown flag", []string{"-unknown", "-to", "webp", input}, "flag provided but not defined"},
 		{"missing quality", []string{"-q"}, "flag needs an argument"},
-		{"empty quality", []string{"-q", "", "jpeg", input}, "quality must be an integer between 0 and 100"},
-		{"negative quality", []string{"-q", "-1", "jpeg", input}, "quality must be an integer between 0 and 100"},
-		{"quality too high", []string{"-q", "101", "avif", input}, "quality must be an integer between 0 and 100"},
-		{"noninteger quality", []string{"-q", "80.5", "avif", input}, "quality must be an integer between 0 and 100"},
-		{"nonnumeric quality", []string{"-q", "high", "jpeg", input}, "quality must be an integer between 0 and 100"},
-		{"webp quality", []string{"-q", "80", "webp", input}, "-q is only supported for avif and jpeg"},
-		{"jxl quality", []string{"-q", "100", "jxl", input}, "-q is only supported for avif and jpeg"},
-		{"png quality", []string{"-q", "100", "png", input}, "-q is only supported for avif and jpeg"},
+		{"empty quality", []string{"-q", "", "-to", "jpeg", input}, "quality must be an integer between 0 and 100"},
+		{"negative quality", []string{"-q", "-1", "-to", "jpeg", input}, "quality must be an integer between 0 and 100"},
+		{"quality too high", []string{"-q", "101", "-to", "avif", input}, "quality must be an integer between 0 and 100"},
+		{"noninteger quality", []string{"-q", "80.5", "-to", "avif", input}, "quality must be an integer between 0 and 100"},
+		{"nonnumeric quality", []string{"-q", "high", "-to", "jpeg", input}, "quality must be an integer between 0 and 100"},
+		{"webp quality", []string{"-q", "80", "-to", "webp", input}, "-q is only supported for avif and jpeg"},
+		{"jxl quality", []string{"-q", "100", "-to", "jxl", input}, "-q is only supported for avif and jpeg"},
+		{"png quality", []string{"-q", "100", "-to", "png", input}, "-q is only supported for avif and jpeg"},
+		{"inferred png quality", []string{"-q", "80", input}, "-q is only supported for avif and jpeg"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -360,7 +424,7 @@ func TestConversionFailurePreservesOutput(t *testing.T) {
 	writeFile(t, input, "source")
 	writeFile(t, output, "old")
 	var stdout, stderr bytes.Buffer
-	err := run([]string{"webp", input, dir}, &stdout, &stderr)
+	err := run([]string{"-to", "webp", input, dir}, &stdout, &stderr)
 	if err == nil || !strings.Contains(stderr.String(), "encoder failed") {
 		t.Fatalf("error = %v, stderr = %q", err, stderr.String())
 	}
@@ -380,7 +444,7 @@ func TestMissingEncoder(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	input := filepath.Join(t.TempDir(), "input.png")
 	writeFile(t, input, "source")
-	err := run([]string{"jxl", input}, io.Discard, &bytes.Buffer{})
+	err := run([]string{"-to", "jxl", input}, io.Discard, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "magick is required") || !errors.Is(err, exec.ErrNotFound) {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -430,7 +494,7 @@ func testRealLossless(t *testing.T, format string) {
 	if err := os.Mkdir(outdir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{format, input, outdir}, io.Discard, &stderr); err != nil {
+	if err := run([]string{"-to", format, input, outdir}, io.Discard, &stderr); err != nil {
 		t.Fatalf("%v: %s", err, &stderr)
 	}
 	decodedPath := filepath.Join(dir, "decoded.png")
@@ -485,7 +549,7 @@ func TestRealResize(t *testing.T) {
 				if format == "avif" || format == "jpeg" {
 					args = append(args, "-q", "80")
 				}
-				args = append(args, format, input)
+				args = append(args, "-to", format, input)
 				if err := run(args, io.Discard, &stderr); err != nil {
 					t.Fatalf("%v: %s", err, &stderr)
 				}
@@ -503,4 +567,14 @@ func TestRealResize(t *testing.T) {
 			})
 		}
 	}
+	t.Run("inferred png", func(t *testing.T) {
+		var stderr bytes.Buffer
+		if err := run([]string{"-size", "100x", input}, io.Discard, &stderr); err != nil {
+			t.Fatalf("%v: %s", err, &stderr)
+		}
+		output, err := exec.Command(magick, "identify", "-format", "%wx%h", filepath.Join(dir, "input_100x.png")).CombinedOutput()
+		if err != nil || string(output) != "100x50" {
+			t.Fatalf("dimensions = %q, error = %v", output, err)
+		}
+	})
 }

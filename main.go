@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-const usage = `Usage: qic [-size geometry] [-q quality] <format> <input> [outdir]
+const usage = `Usage: qic [-size geometry] [-q quality] [-to format] <input> [outdir]
 
 Formats:
   webp  lossless WebP, maximum standard compression effort
@@ -23,6 +23,8 @@ Formats:
   jpeg  JPEG, use -q to set quality
 
 Requires ImageMagick 7's magick in PATH with support for the selected format.
+Optional -to format selects the output format; otherwise each input's format
+is inferred from its extension (including .jpg for JPEG).
 Optional -size geometry (e.g. 100x, x100, 100x100) is passed to magick -resize
 with > appended to fit the specified dimensions without ever upscaling.
 Optional -q quality (0-100) applies only to AVIF and JPEG; if omitted,
@@ -46,6 +48,16 @@ func run(args []string, stdout, stderr io.Writer) error {
 	flags.SetOutput(stderr)
 	flags.Usage = func() { fmt.Fprint(stderr, usage) }
 	size := flags.String("size", "", "maximum dimensions, resized without upscaling")
+	format := ""
+	flags.Func("to", "output format (default: input format)", func(value string) error {
+		switch value {
+		case "webp", "jxl", "png", "avif", "jpeg":
+			format = value
+			return nil
+		default:
+			return fmt.Errorf("unsupported format %q (expected webp, jxl, png, avif, or jpeg)", value)
+		}
+	})
 	quality := ""
 	flags.Func("q", "AVIF/JPEG quality (0-100; default: ImageMagick's default)", func(value string) error {
 		n, err := strconv.Atoi(value)
@@ -62,42 +74,46 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	args = flags.Args()
-	if len(args) < 2 || len(args) > 3 {
+	if len(args) < 1 || len(args) > 2 {
 		return errors.New(usage)
 	}
 
-	format := args[0]
-	switch format {
-	case "webp", "jxl", "png":
-		if quality != "" {
-			return errors.New("-q is only supported for avif and jpeg; webp, jxl, and png are always lossless")
-		}
-		if format != "png" {
-			quality = "100"
-		}
-	case "avif", "jpeg":
-	default:
-		return fmt.Errorf("unsupported format %q (expected webp, jxl, png, avif, or jpeg)", format)
-	}
-
-	inputs, err := findInputs(args[1])
+	inputs, err := findInputs(args[0])
 	if err != nil {
 		return err
 	}
 	outdir := ""
-	if len(args) == 3 {
-		if args[2] == "" {
+	if len(args) == 2 {
+		if args[1] == "" {
 			return errors.New("outdir must not be empty")
 		}
-		outdir = args[2]
+		outdir = args[1]
 	}
-	outputs, err := planOutputs(inputs, format, outdir, *size, quality)
+	formats := make([]string, len(inputs))
+	for i, input := range inputs {
+		formats[i] = format
+		if format == "" {
+			formats[i] = strings.ToLower(strings.TrimPrefix(filepath.Ext(input), "."))
+			if formats[i] == "jpg" {
+				formats[i] = "jpeg"
+			}
+			switch formats[i] {
+			case "webp", "jxl", "png", "avif", "jpeg":
+			default:
+				return fmt.Errorf("cannot infer supported output format from input %q; use -to", input)
+			}
+		}
+		if quality != "" && formats[i] != "avif" && formats[i] != "jpeg" {
+			return errors.New("-q is only supported for avif and jpeg; webp, jxl, and png are always lossless")
+		}
+	}
+	outputs, err := planOutputs(inputs, formats, format == "", outdir, *size, quality)
 	if err != nil {
 		return err
 	}
 	encoder, err := exec.LookPath("magick")
 	if err != nil {
-		return fmt.Errorf("magick is required for %s conversion: %w", format, err)
+		return fmt.Errorf("magick is required for image conversion: %w", err)
 	}
 
 	for i, input := range inputs {
@@ -105,7 +121,11 @@ func run(args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("inspect input %q: %w", input, err)
 		}
-		if err := convert(encoder, format, input, outputs[i], *size, quality, stderr); err != nil {
+		encoderQuality := quality
+		if formats[i] == "webp" || formats[i] == "jxl" {
+			encoderQuality = "100"
+		}
+		if err := convert(encoder, formats[i], input, outputs[i], *size, encoderQuality, stderr); err != nil {
 			return err
 		}
 		outputInfo, err := os.Stat(outputs[i])
@@ -261,7 +281,7 @@ func escapeGlobPath(path string) string {
 	return escaped.String()
 }
 
-func planOutputs(inputs []string, format, outdir, size, quality string) ([]string, error) {
+func planOutputs(inputs, formats []string, preserveExtension bool, outdir, size, quality string) ([]string, error) {
 	if outdir != "" {
 		info, err := os.Stat(outdir)
 		if err != nil {
@@ -288,10 +308,14 @@ func planOutputs(inputs []string, format, outdir, size, quality string) ([]strin
 		if size != "" {
 			base += "_" + size
 		}
-		if quality != "" && (format == "avif" || format == "jpeg") {
+		if quality != "" && (formats[i] == "avif" || formats[i] == "jpeg") {
 			base += "_q" + quality
 		}
-		name := base + "." + format
+		extension := "." + formats[i]
+		if preserveExtension {
+			extension = filepath.Ext(input)
+		}
+		name := base + extension
 		path := filepath.Join(filepath.Dir(input), name)
 		if outdir != "" {
 			path = filepath.Join(outdir, name)
