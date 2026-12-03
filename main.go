@@ -19,7 +19,7 @@ Formats:
   webp  lossless WebP, maximum standard compression effort
   jxl   lossless JPEG XL, maximum standard compression effort
   png   lossless PNG, maximum standard compression effort
-  avif  AVIF, default quality 62; use -q to override
+  avif  10-bit AVIF, default quality 62; use -q to override
   jpeg  JPEG, default quality 85; use -q to override
 
 Requires ImageMagick 7's magick in PATH with support for the selected format.
@@ -393,6 +393,8 @@ func convert(encoder, format, input, output, size, quality string, stderr io.Wri
 		args = append(args, "-define", "jxl:effort=9")
 	case "png":
 		args = append(args, "-define", "png:compression-level=9", "-define", "png:compression-filter=5")
+	case "avif":
+		args = append(args, "-depth", "10", "-define", "heic:bit-depth=10")
 	}
 	args = append(args, tempPath)
 	cmd := exec.Command(encoder, args...)

@@ -14,7 +14,7 @@ opinionated settings, powered by ImageMagick.
 | `webp` | Lossless, maximum compression effort |
 | `jxl`  | Lossless, maximum compression effort |
 | `png`  | Lossless, maximum compression effort |
-| `avif` | Quality 62 by default; `-q` overrides |
+| `avif` | 10-bit; quality 62 by default, `-q` overrides |
 | `jpeg` | Quality 85 by default; `-q` overrides |
 
 WebP and JPEG XL use `-quality 100` for lossless encoding, with
@@ -43,7 +43,7 @@ Formats:
   webp  lossless WebP, maximum standard compression effort
   jxl   lossless JPEG XL, maximum standard compression effort
   png   lossless PNG, maximum standard compression effort
-  avif  AVIF, default quality 62; use -q to override
+  avif  10-bit AVIF, default quality 62; use -q to override
   jpeg  JPEG, default quality 85; use -q to override
 
 Requires ImageMagick 7's magick in PATH with support for the selected format.

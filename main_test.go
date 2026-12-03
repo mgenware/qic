@@ -55,7 +55,7 @@ func TestRunConversions(t *testing.T) {
 		{"webp", []string{"-quality", "100", "-define", "webp:lossless=true", "-define", "webp:exact=true", "-define", "webp:method=6"}},
 		{"jxl", []string{"-quality", "100", "-define", "jxl:effort=9"}},
 		{"png", []string{"-define", "png:compression-level=9", "-define", "png:compression-filter=5"}},
-		{"avif", []string{"-quality", "62"}},
+		{"avif", []string{"-quality", "62", "-depth", "10", "-define", "heic:bit-depth=10"}},
 		{"jpeg", []string{"-quality", "85"}},
 	}
 	for _, tt := range tests {
@@ -165,6 +165,9 @@ func TestQualityArguments(t *testing.T) {
 				}
 				args := strings.Split(strings.TrimSpace(readFile(t, log)), "\n")
 				want := []string{input, "-resize", "100x>", "-quality", quality}
+				if format == "avif" {
+					want = append(want, "-depth", "10", "-define", "heic:bit-depth=10")
+				}
 				if len(args) != len(want)+1 || !reflect.DeepEqual(args[:len(want)], want) {
 					t.Fatalf("unexpected quality arguments: %q", args)
 				}
@@ -554,6 +557,30 @@ func testRealLossless(t *testing.T, format string) {
 		if want := img.NRGBAAt(x, 0); got != want {
 			t.Errorf("pixel %d = %v, want %v", x, got, want)
 		}
+	}
+}
+
+func TestAVIFBitDepth(t *testing.T) {
+	magick, err := exec.LookPath("magick")
+	if err != nil {
+		t.Skip("ImageMagick 7 not installed")
+	}
+	dir := t.TempDir()
+	input := filepath.Join(dir, "input.png")
+	if output, err := exec.Command(magick, "-size", "32x32", "xc:red", "-depth", "8", input).CombinedOutput(); err != nil {
+		t.Fatalf("create input: %v: %s", err, output)
+	}
+
+	var stderr bytes.Buffer
+	if err := run([]string{"-to", "avif", input}, io.Discard, &stderr); err != nil {
+		t.Fatalf("%v: %s", err, &stderr)
+	}
+	output, err := exec.Command(magick, "identify", "-format", "%z", filepath.Join(dir, "input_q62.avif")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("identify output: %v: %s", err, output)
+	}
+	if string(output) != "10" {
+		t.Fatalf("AVIF bit depth = %q, want 10", output)
 	}
 }
 
