@@ -19,16 +19,16 @@ Formats:
   webp  lossless WebP, maximum standard compression effort
   jxl   lossless JPEG XL, maximum standard compression effort
   png   lossless PNG, maximum standard compression effort
-  avif  AVIF, use -q to set quality
-  jpeg  JPEG, use -q to set quality
+  avif  AVIF, default quality 62; use -q to override
+  jpeg  JPEG, default quality 85; use -q to override
 
 Requires ImageMagick 7's magick in PATH with support for the selected format.
 Optional -to format selects the output format; otherwise each input's format
 is inferred from its extension (including .jpg for JPEG).
 Optional -size geometry (e.g. 100x, x100, 100x100) is passed to magick -resize
 with > appended to fit the specified dimensions without ever upscaling.
-Optional -q quality (0-100) applies only to AVIF and JPEG; if omitted,
-ImageMagick's default quality is used.
+Optional -q quality (0-100) applies only to AVIF and JPEG, overriding the
+default quality of 62 for AVIF and 85 for JPEG.
 
 Input is a file or a glob pattern. Quote glob patterns to prevent shell expansion.
 Use **/ to match zero or more directory levels (without following symlinked directories).
@@ -60,7 +60,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 	})
 	quality := ""
-	flags.Func("q", "AVIF/JPEG quality (0-100; default: ImageMagick's default)", func(value string) error {
+	flags.Func("q", "AVIF/JPEG quality (0-100; defaults: AVIF 62, JPEG 85)", func(value string) error {
 		n, err := strconv.Atoi(value)
 		if err != nil || n < 0 || n > 100 {
 			return errors.New("quality must be an integer between 0 and 100")
@@ -91,6 +91,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		output = args[1]
 	}
 	formats := make([]string, len(inputs))
+	qualities := make([]string, len(inputs))
 	for i, input := range inputs {
 		formats[i] = format
 		if format == "" {
@@ -107,8 +108,20 @@ func run(args []string, stdout, stderr io.Writer) error {
 		if quality != "" && formats[i] != "avif" && formats[i] != "jpeg" {
 			return errors.New("-q is only supported for avif and jpeg; webp, jxl, and png are always lossless")
 		}
+		switch formats[i] {
+		case "avif":
+			qualities[i] = quality
+			if qualities[i] == "" {
+				qualities[i] = "62"
+			}
+		case "jpeg":
+			qualities[i] = quality
+			if qualities[i] == "" {
+				qualities[i] = "85"
+			}
+		}
 	}
-	outputs, err := planOutputs(inputs, formats, format == "", output, *size, quality)
+	outputs, err := planOutputs(inputs, formats, format == "", output, *size, qualities)
 	if err != nil {
 		return err
 	}
@@ -122,7 +135,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("inspect input %q: %w", input, err)
 		}
-		encoderQuality := quality
+		encoderQuality := qualities[i]
 		if formats[i] == "webp" || formats[i] == "jxl" {
 			encoderQuality = "100"
 		}
@@ -282,7 +295,7 @@ func escapeGlobPath(path string) string {
 	return escaped.String()
 }
 
-func planOutputs(inputs, formats []string, preserveExtension bool, output, size, quality string) ([]string, error) {
+func planOutputs(inputs, formats []string, preserveExtension bool, output, size string, qualities []string) ([]string, error) {
 	outdir, outfile := "", ""
 	if output != "" {
 		info, err := os.Stat(output)
@@ -314,8 +327,8 @@ func planOutputs(inputs, formats []string, preserveExtension bool, output, size,
 		if size != "" {
 			base += "_" + size
 		}
-		if quality != "" && (formats[i] == "avif" || formats[i] == "jpeg") {
-			base += "_q" + quality
+		if qualities[i] != "" {
+			base += "_q" + qualities[i]
 		}
 		extension := "." + formats[i]
 		if preserveExtension {

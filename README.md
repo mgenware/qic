@@ -14,8 +14,8 @@ opinionated settings, powered by ImageMagick.
 | `webp` | Lossless, maximum compression effort |
 | `jxl`  | Lossless, maximum compression effort |
 | `png`  | Lossless, maximum compression effort |
-| `avif` | Use `-q` to set quality              |
-| `jpeg` | Use `-q` to set quality              |
+| `avif` | Quality 62 by default; `-q` overrides |
+| `jpeg` | Quality 85 by default; `-q` overrides |
 
 WebP and JPEG XL use `-quality 100` for lossless encoding, with
 `webp:method=6` for WebP and `jxl:effort=9` for JPEG XL. PNG uses
@@ -43,16 +43,16 @@ Formats:
   webp  lossless WebP, maximum standard compression effort
   jxl   lossless JPEG XL, maximum standard compression effort
   png   lossless PNG, maximum standard compression effort
-  avif  AVIF, use -q to set quality
-  jpeg  JPEG, use -q to set quality
+  avif  AVIF, default quality 62; use -q to override
+  jpeg  JPEG, default quality 85; use -q to override
 
 Requires ImageMagick 7's magick in PATH with support for the selected format.
 Optional -to format selects the output format; otherwise each input's format
 is inferred from its extension (including .jpg for JPEG).
 Optional -size geometry (e.g. 100x, x100, 100x100) is passed to magick -resize
 with > appended to fit the specified dimensions without ever upscaling.
-Optional -q quality (0-100) applies only to AVIF and JPEG; if omitted,
-ImageMagick's default quality is used.
+Optional -q quality (0-100) applies only to AVIF and JPEG, overriding the
+default quality of 62 for AVIF and 85 for JPEG.
 
 Input is a file or a glob pattern. Quote glob patterns to prevent shell expansion.
 Use **/ to match zero or more directory levels (without following symlinked directories).
@@ -98,9 +98,9 @@ qic -size x100 -to jxl 'photos/*.png' converted/
 # Fit the output within 100 by 100 pixels.
 qic -size 100x100 -to webp photo.png
 
-# Convert to AVIF with quality 80.
+# Convert to AVIF with quality 80 instead of the default 62.
 qic -q 80 -to avif photo.png
 
-# Resize and convert to JPEG with quality 85.
+# Resize and convert to JPEG with quality 85 (the default).
 qic -size 100x100 -q 85 -to jpeg photo.png converted/
 ```

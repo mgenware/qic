@@ -55,8 +55,8 @@ func TestRunConversions(t *testing.T) {
 		{"webp", []string{"-quality", "100", "-define", "webp:lossless=true", "-define", "webp:exact=true", "-define", "webp:method=6"}},
 		{"jxl", []string{"-quality", "100", "-define", "jxl:effort=9"}},
 		{"png", []string{"-define", "png:compression-level=9", "-define", "png:compression-filter=5"}},
-		{"avif", []string{}},
-		{"jpeg", []string{}},
+		{"avif", []string{"-quality", "62"}},
+		{"jpeg", []string{"-quality", "85"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.format, func(t *testing.T) {
@@ -65,7 +65,13 @@ func TestRunConversions(t *testing.T) {
 			log := filepath.Join(dir, "args.log")
 			t.Setenv("QIC_LOG", log)
 			input := filepath.Join(dir, "photo.source")
-			output := filepath.Join(dir, "photo."+tt.format)
+			outputName := "photo." + tt.format
+			if tt.format == "avif" {
+				outputName = "photo_q62.avif"
+			} else if tt.format == "jpeg" {
+				outputName = "photo_q85.jpeg"
+			}
+			output := filepath.Join(dir, outputName)
 			writeFile(t, input, "source")
 			writeFile(t, output, "old")
 
@@ -229,7 +235,7 @@ func TestInferredFormats(t *testing.T) {
 	if err := run([]string{"-size", "100x", filepath.Join(dir, "*.*")}, io.Discard, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"a_100x.PNG", "b_100x.jpg", "c_100x.jpeg", "d_100x.webp", "e_100x.jxl", "f_100x.avif"} {
+	for _, name := range []string{"a_100x.PNG", "b_100x_q85.jpg", "c_100x_q85.jpeg", "d_100x.webp", "e_100x.jxl", "f_100x_q62.avif"} {
 		if got := readFile(t, filepath.Join(dir, name)); got != "converted" {
 			t.Fatalf("%s = %q", name, got)
 		}
