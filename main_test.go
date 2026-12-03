@@ -45,6 +45,39 @@ func installFakeEncoder(t *testing.T, name, script string) {
 	t.Setenv("PATH", bin)
 }
 
+func installFakeScreenEncoders(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("fake encoders use shell scripts")
+	}
+	bin := t.TempDir()
+	scripts := map[string]string{
+		"magick": `printf '%s\n' "$@" >> "$MAGICK_LOG"
+for output do :; done
+printf converted > "$output"
+`,
+		"avifenc": `printf '%s\n' "$@" >> "$AVIFENC_LOG"
+case " $* " in
+  *"tune=iq"*)
+    if [ "$REJECT_IQ" = "1" ]; then
+      printf 'Unsupported encoder parameter: tune=iq\n' >&2
+      exit 1
+    fi
+    ;;
+esac
+for output do :; done
+printf converted > "$output"
+`,
+	}
+	for name, script := range scripts {
+		path := filepath.Join(bin, name)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
+}
+
 const fakeMagick = "for output do :; done\nprintf converted > \"$output\"\n"
 
 func TestRunConversions(t *testing.T) {
@@ -55,8 +88,8 @@ func TestRunConversions(t *testing.T) {
 		{"webp", []string{"-quality", "100", "-define", "webp:lossless=true", "-define", "webp:exact=true", "-define", "webp:method=6"}},
 		{"jxl", []string{"-quality", "100", "-define", "jxl:effort=9"}},
 		{"png", []string{"-define", "png:compression-level=9", "-define", "png:compression-filter=5"}},
-		{"avif", []string{"-quality", "62", "-depth", "10", "-define", "heic:bit-depth=10"}},
-		{"jpeg", []string{"-quality", "85"}},
+		{"avif", []string{"-quality", "62", "-depth", "10", "-define", "heic:bit-depth=10", "-define", "heic:speed=2"}},
+		{"jpeg", []string{"-quality", "85", "-define", "jpeg:optimize-coding=true"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.format, func(t *testing.T) {
@@ -166,13 +199,93 @@ func TestQualityArguments(t *testing.T) {
 				args := strings.Split(strings.TrimSpace(readFile(t, log)), "\n")
 				want := []string{input, "-resize", "100x>", "-quality", quality}
 				if format == "avif" {
-					want = append(want, "-depth", "10", "-define", "heic:bit-depth=10")
+					want = append(want, "-depth", "10", "-define", "heic:bit-depth=10", "-define", "heic:speed=2")
+				} else {
+					want = append(want, "-define", "jpeg:optimize-coding=true")
 				}
 				if len(args) != len(want)+1 || !reflect.DeepEqual(args[:len(want)], want) {
 					t.Fatalf("unexpected quality arguments: %q", args)
 				}
 			})
 		}
+	}
+}
+
+func TestScreenAVIFConversion(t *testing.T) {
+	tests := []struct {
+		name         string
+		flags        []string
+		quality      string
+		output       string
+		rejectIQ     bool
+		wantFallback bool
+	}{
+		{"default settings", []string{"-screen", "-size", "100x", "-to", "avif"}, "75", "input_100x_q75.avif", false, false},
+		{"quality override", []string{"-screen", "-q", "80", "-to", "avif"}, "80", "input_q80.avif", false, false},
+		{"fallback tune", []string{"-screen", "-to", "avif"}, "75", "input_q75.avif", true, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			installFakeScreenEncoders(t)
+			dir := t.TempDir()
+			magickLog := filepath.Join(dir, "magick.log")
+			avifencLog := filepath.Join(dir, "avifenc.log")
+			t.Setenv("MAGICK_LOG", magickLog)
+			t.Setenv("AVIFENC_LOG", avifencLog)
+			if tt.rejectIQ {
+				t.Setenv("REJECT_IQ", "1")
+			}
+			input := filepath.Join(dir, "input.png")
+			writeFile(t, input, "source")
+
+			args := append(append([]string{}, tt.flags...), input)
+			var stderr bytes.Buffer
+			if err := run(args, io.Discard, &stderr); err != nil {
+				t.Fatalf("run: %v: %s", err, &stderr)
+			}
+			if got := readFile(t, filepath.Join(dir, tt.output)); got != "converted" {
+				t.Fatalf("output = %q", got)
+			}
+			if got := readFile(t, input); got != "source" {
+				t.Fatalf("input changed: %q", got)
+			}
+			magickArgs := strings.Split(strings.TrimSpace(readFile(t, magickLog)), "\n")
+			if len(magickArgs) < 2 || magickArgs[0] != input || !strings.HasSuffix(magickArgs[len(magickArgs)-1], ".png") {
+				t.Fatalf("unexpected preprocessing arguments: %q", magickArgs)
+			}
+			if strings.Contains(strings.Join(tt.flags, " "), "-size") &&
+				!reflect.DeepEqual(magickArgs[:2], []string{input, "-resize"}) {
+				t.Fatalf("missing resize arguments: %q", magickArgs)
+			}
+
+			avifencArgs := strings.Split(strings.TrimSpace(readFile(t, avifencLog)), "\n")
+			calls := 1
+			if tt.wantFallback {
+				calls = 2
+				if !strings.Contains(stderr.String(), "retrying with tune=ssim") {
+					t.Fatalf("missing fallback report: %q", stderr.String())
+				}
+			}
+			const argsPerCall = 12
+			if len(avifencArgs) != calls*argsPerCall {
+				t.Fatalf("encoder arguments = %q, want %d arguments", avifencArgs, calls*argsPerCall)
+			}
+			for i := 0; i < calls; i++ {
+				offset := i * argsPerCall
+				tune := "tune=iq"
+				if i == 1 {
+					tune = "tune=ssim"
+				}
+				want := []string{"-y", "444", "-d", "10", "-q", tt.quality, "-s", "2", "-a", tune}
+				if !reflect.DeepEqual(avifencArgs[offset:offset+len(want)], want) {
+					t.Fatalf("encoder arguments = %q, want prefix %q", avifencArgs[offset:offset+len(want)], want)
+				}
+				if !strings.HasSuffix(avifencArgs[offset+len(want)], ".png") ||
+					!strings.HasSuffix(avifencArgs[offset+len(want)+1], ".avif") {
+					t.Fatalf("unexpected encoder input/output: %q", avifencArgs[offset+len(want):offset+argsPerCall])
+				}
+			}
+		})
 	}
 }
 
@@ -439,6 +552,7 @@ func TestRunErrors(t *testing.T) {
 		{"missing quality", []string{"-q"}, "flag needs an argument"},
 		{"empty quality", []string{"-q", "", "-to", "jpeg", input}, "quality must be an integer between 0 and 100"},
 		{"negative quality", []string{"-q", "-1", "-to", "jpeg", input}, "quality must be an integer between 0 and 100"},
+		{"screen only supports avif", []string{"-screen", "-to", "jpeg", input}, "-screen is only supported for avif"},
 		{"quality too high", []string{"-q", "101", "-to", "avif", input}, "quality must be an integer between 0 and 100"},
 		{"noninteger quality", []string{"-q", "80.5", "-to", "avif", input}, "quality must be an integer between 0 and 100"},
 		{"nonnumeric quality", []string{"-q", "high", "-to", "jpeg", input}, "quality must be an integer between 0 and 100"},
@@ -581,6 +695,35 @@ func TestAVIFBitDepth(t *testing.T) {
 	}
 	if string(output) != "10" {
 		t.Fatalf("AVIF bit depth = %q, want 10", output)
+	}
+}
+
+func TestRealScreenAVIFConfig(t *testing.T) {
+	magick, magickErr := exec.LookPath("magick")
+	_, avifencErr := exec.LookPath("avifenc")
+	avifdec, avifdecErr := exec.LookPath("avifdec")
+	if magickErr != nil || avifencErr != nil || avifdecErr != nil {
+		t.Skip("ImageMagick, avifenc, and avifdec are required")
+	}
+	dir := t.TempDir()
+	input := filepath.Join(dir, "screenshot.png")
+	if output, err := exec.Command(magick, "-size", "32x32", "xc:red", input).CombinedOutput(); err != nil {
+		t.Fatalf("create input: %v: %s", err, output)
+	}
+
+	var stderr bytes.Buffer
+	if err := run([]string{"-screen", "-to", "avif", input}, io.Discard, &stderr); err != nil {
+		t.Fatalf("%v: %s", err, &stderr)
+	}
+	outputPath := filepath.Join(dir, "screenshot_q75.avif")
+	output, err := exec.Command(avifdec, "--info", outputPath).CombinedOutput()
+	if err != nil {
+		t.Fatalf("inspect AVIF: %v: %s", err, output)
+	}
+	for _, setting := range []string{"Bit Depth      : 10", "Format         : YUV444"} {
+		if !strings.Contains(string(output), setting) {
+			t.Errorf("AVIF info missing %q:\n%s", setting, output)
+		}
 	}
 }
 

@@ -13,14 +13,14 @@ import (
 	"strings"
 )
 
-const usage = `Usage: qic [-size geometry] [-q quality] [-to format] <input> [output]
+const usage = `Usage: qic [-screen] [-size geometry] [-q quality] [-to format] <input> [output]
 
 Formats:
   webp  lossless WebP, maximum standard compression effort
   jxl   lossless JPEG XL, maximum standard compression effort
   png   lossless PNG, maximum standard compression effort
-  avif  10-bit AVIF, default quality 62; use -q to override
-  jpeg  JPEG, default quality 85; use -q to override
+  avif  10-bit AVIF, speed 2, default quality 62; use -screen for screenshots
+  jpeg  JPEG, maximum compression effort, default quality 85; use -q to override
 
 Requires ImageMagick 7's magick in PATH with support for the selected format.
 Optional -to format selects the output format; otherwise each input's format
@@ -29,6 +29,9 @@ Optional -size geometry (e.g. 100x, x100, 100x100) is passed to magick -resize
 with > appended to fit the specified dimensions without ever upscaling.
 Optional -q quality (0-100) applies only to AVIF and JPEG, overriding the
 default quality of 62 for AVIF and 85 for JPEG.
+Optional -screen applies only to AVIF. It uses 10-bit 4:4:4, quality 75 by
+default, speed 2, and tune=iq (falling back to tune=ssim if unsupported).
+This mode requires avifenc; -q overrides its default quality.
 
 Input is a file or a glob pattern. Quote glob patterns to prevent shell expansion.
 Use **/ to match zero or more directory levels (without following symlinked directories).
@@ -48,6 +51,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("qic", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() { fmt.Fprint(stderr, usage) }
+	screen := flags.Bool("screen", false, "AVIF screenshot settings (10-bit 4:4:4, quality 75, speed 2)")
 	size := flags.String("size", "", "maximum dimensions, resized without upscaling")
 	format := ""
 	flags.Func("to", "output format (default: input format)", func(value string) error {
@@ -108,11 +112,17 @@ func run(args []string, stdout, stderr io.Writer) error {
 		if quality != "" && formats[i] != "avif" && formats[i] != "jpeg" {
 			return errors.New("-q is only supported for avif and jpeg; webp, jxl, and png are always lossless")
 		}
+		if *screen && formats[i] != "avif" {
+			return errors.New("-screen is only supported for avif")
+		}
 		switch formats[i] {
 		case "avif":
 			qualities[i] = quality
 			if qualities[i] == "" {
 				qualities[i] = "62"
+				if *screen {
+					qualities[i] = "75"
+				}
 			}
 		case "jpeg":
 			qualities[i] = quality
@@ -129,6 +139,13 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("magick is required for image conversion: %w", err)
 	}
+	screenEncoder := ""
+	if *screen {
+		screenEncoder, err = exec.LookPath("avifenc")
+		if err != nil {
+			return fmt.Errorf("avifenc is required for -screen AVIF conversion: %w", err)
+		}
+	}
 
 	for i, input := range inputs {
 		inputInfo, err := os.Stat(input)
@@ -139,8 +156,14 @@ func run(args []string, stdout, stderr io.Writer) error {
 		if formats[i] == "webp" || formats[i] == "jxl" {
 			encoderQuality = "100"
 		}
-		if err := convert(encoder, formats[i], input, outputs[i], *size, encoderQuality, stderr); err != nil {
-			return err
+		if *screen {
+			if err := convertScreenAVIF(encoder, screenEncoder, input, outputs[i], *size, encoderQuality, stderr); err != nil {
+				return err
+			}
+		} else {
+			if err := convert(encoder, formats[i], input, outputs[i], *size, encoderQuality, stderr); err != nil {
+				return err
+			}
 		}
 		outputInfo, err := os.Stat(outputs[i])
 		if err != nil {
@@ -394,7 +417,9 @@ func convert(encoder, format, input, output, size, quality string, stderr io.Wri
 	case "png":
 		args = append(args, "-define", "png:compression-level=9", "-define", "png:compression-filter=5")
 	case "avif":
-		args = append(args, "-depth", "10", "-define", "heic:bit-depth=10")
+		args = append(args, "-depth", "10", "-define", "heic:bit-depth=10", "-define", "heic:speed=2")
+	case "jpeg":
+		args = append(args, "-define", "jpeg:optimize-coding=true")
 	}
 	args = append(args, tempPath)
 	cmd := exec.Command(encoder, args...)
@@ -407,4 +432,79 @@ func convert(encoder, format, input, output, size, quality string, stderr io.Wri
 		return fmt.Errorf("save output %q: %w", output, err)
 	}
 	return nil
+}
+
+func convertScreenAVIF(magick, avifenc, input, output, size, quality string, stderr io.Writer) error {
+	pngTemp, err := os.CreateTemp(filepath.Dir(output), ".qic-*.png")
+	if err != nil {
+		return fmt.Errorf("prepare screenshot input %q: %w", input, err)
+	}
+	pngPath := pngTemp.Name()
+	defer os.Remove(pngPath)
+	if err := pngTemp.Close(); err != nil {
+		return fmt.Errorf("prepare screenshot input %q: %w", input, err)
+	}
+
+	avifTemp, err := os.CreateTemp(filepath.Dir(output), ".qic-*.avif")
+	if err != nil {
+		return fmt.Errorf("prepare output %q: %w", output, err)
+	}
+	avifPath := avifTemp.Name()
+	defer os.Remove(avifPath)
+	if err := avifTemp.Close(); err != nil {
+		return fmt.Errorf("prepare output %q: %w", output, err)
+	}
+	if err := os.Remove(avifPath); err != nil {
+		return fmt.Errorf("prepare output %q: %w", output, err)
+	}
+
+	magickArgs := []string{input}
+	if size != "" {
+		magickArgs = append(magickArgs, "-resize", size+">")
+	}
+	magickArgs = append(magickArgs, pngPath)
+	magickCmd := exec.Command(magick, magickArgs...)
+	magickCmd.Stdout = stderr
+	magickCmd.Stderr = stderr
+	if err := magickCmd.Run(); err != nil {
+		return fmt.Errorf("prepare screenshot image %q: %w", input, err)
+	}
+
+	encode := func(tune string) ([]byte, error) {
+		args := []string{"-y", "444", "-d", "10", "-q", quality, "-s", "2", "-a", "tune=" + tune, pngPath, avifPath}
+		output, err := exec.Command(avifenc, args...).CombinedOutput()
+		if len(output) > 0 {
+			if _, writeErr := stderr.Write(output); writeErr != nil {
+				return output, fmt.Errorf("report AVIF encoder output: %w", writeErr)
+			}
+		}
+		return output, err
+	}
+
+	encoderOutput, err := encode("iq")
+	if err != nil || unsupportedTuneIQ(encoderOutput) {
+		if !unsupportedTuneIQ(encoderOutput) {
+			return fmt.Errorf("convert screenshot %q to %q: %w", input, output, err)
+		}
+		if err := os.Remove(avifPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("prepare output %q for fallback: %w", output, err)
+		}
+		if _, writeErr := fmt.Fprintln(stderr, "qic: avifenc rejected tune=iq; retrying with tune=ssim"); writeErr != nil {
+			return fmt.Errorf("report AVIF encoder fallback: %w", writeErr)
+		}
+		if _, err := encode("ssim"); err != nil {
+			return fmt.Errorf("convert screenshot %q to %q with tune=ssim: %w", input, output, err)
+		}
+	}
+	if err := os.Rename(avifPath, output); err != nil {
+		return fmt.Errorf("save output %q: %w", output, err)
+	}
+	return nil
+}
+
+func unsupportedTuneIQ(output []byte) bool {
+	message := strings.ToLower(string(output))
+	return strings.Contains(message, "unsupported encoder parameter") ||
+		(strings.Contains(message, "tune=iq") &&
+			(strings.Contains(message, "unsupported") || strings.Contains(message, "not used")))
 }

@@ -6,6 +6,7 @@ opinionated settings, powered by ImageMagick.
 ## Prerequisites
 
 - ImageMagick 7 executable `magick` must be in system `PATH`.
+- The `avifenc` executable must be in `PATH` when using `-screen`.
 
 ## Supported formats
 
@@ -14,13 +15,15 @@ opinionated settings, powered by ImageMagick.
 | `webp` | Lossless, maximum compression effort |
 | `jxl`  | Lossless, maximum compression effort |
 | `png`  | Lossless, maximum compression effort |
-| `avif` | 10-bit; quality 62 by default, `-q` overrides |
-| `jpeg` | Quality 85 by default; `-q` overrides |
+| `avif` | 10-bit, speed 2; quality 62 by default, `-q` overrides; `-screen` enables screenshot settings |
+| `jpeg` | Maximum compression effort; quality 85 by default, `-q` overrides |
 
 WebP and JPEG XL use `-quality 100` for lossless encoding, with
 `webp:method=6` for WebP and `jxl:effort=9` for JPEG XL. PNG uses
 `png:compression-level=9` and adaptive filtering (`png:compression-filter=5`).
-Maximum effort can make conversion slower.
+AVIF uses `heic:speed=2` (equivalent to `avifenc -s 2`) and 10-bit output.
+JPEG uses optimized coding (`jpeg:optimize-coding=true`) for maximum
+compression effort. Maximum effort can make conversion slower.
 
 ## Installation
 
@@ -37,14 +40,14 @@ is in your `PATH`. Alternatively, build from a local checkout with
 ## Usage
 
 ```text
-Usage: qic [-size geometry] [-q quality] [-to format] <input> [output]
+Usage: qic [-screen] [-size geometry] [-q quality] [-to format] <input> [output]
 
 Formats:
   webp  lossless WebP, maximum standard compression effort
   jxl   lossless JPEG XL, maximum standard compression effort
   png   lossless PNG, maximum standard compression effort
-  avif  10-bit AVIF, default quality 62; use -q to override
-  jpeg  JPEG, default quality 85; use -q to override
+  avif  10-bit AVIF, speed 2, default quality 62; use -screen for screenshots
+  jpeg  JPEG, maximum compression effort, default quality 85; use -q to override
 
 Requires ImageMagick 7's magick in PATH with support for the selected format.
 Optional -to format selects the output format; otherwise each input's format
@@ -53,6 +56,10 @@ Optional -size geometry (e.g. 100x, x100, 100x100) is passed to magick -resize
 with > appended to fit the specified dimensions without ever upscaling.
 Optional -q quality (0-100) applies only to AVIF and JPEG, overriding the
 default quality of 62 for AVIF and 85 for JPEG.
+Optional -screen applies only to AVIF. It uses avifenc with 4:4:4 chroma,
+10-bit depth, quality 75 by default, speed 2, and tune=iq (falling back to
+tune=ssim when the encoder rejects tune=iq). The mode requires avifenc.
+An explicit -q overrides the screenshot quality default.
 
 Input is a file or a glob pattern. Quote glob patterns to prevent shell expansion.
 Use **/ to match zero or more directory levels (without following symlinked directories).
@@ -100,6 +107,9 @@ qic -size 100x100 -to webp photo.png
 
 # Convert to AVIF with quality 80 instead of the default 62.
 qic -q 80 -to avif photo.png
+
+# Convert a screenshot to 10-bit 4:4:4 AVIF with screenshot-focused settings.
+qic -screen -to avif screenshot.png
 
 # Resize and convert to JPEG with quality 85 (the default).
 qic -size 100x100 -q 85 -to jpeg photo.png converted/
