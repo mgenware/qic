@@ -15,7 +15,7 @@ opinionated settings, powered by ImageMagick.
 | `webp` | Lossless, maximum compression effort                                                                                                                                                                  |
 | `jxl`  | Lossless, maximum compression effort                                                                                                                                                                  |
 | `png`  | Lossless, maximum compression effort                                                                                                                                                                  |
-| `avif` | 10-bit, speed 2; quality 62 by default, `-q` overrides.<br>`-screen`: 10-bit, 4:4:4 chroma, speed 2, quality 75 by default (`-q` overrides), `tune=iq` (fallback to `tune=ssim`); requires `avifenc`. |
+| `avif` | 10-bit, speed 2; quality 62 by default, `-q` overrides.<br>`-screen`: 10-bit, 4:4:4 chroma, speed 1, quality 75 by default (`-q` overrides), `tune=iq` (fallback to `tune=ssim`); requires `avifenc`. |
 | `jpeg` | Maximum compression effort; quality 85 by default, `-q` overrides                                                                                                                                     |
 
 ## Installation
@@ -49,7 +49,7 @@ Options:
                   100x, x100, or 100x100. Passed to magick -resize with >.
   -q quality      Set AVIF or JPEG quality (0-100). Defaults: 62 for AVIF,
                   75 for AVIF with -screen, and 85 for JPEG.
-  -screen         Use AVIF screenshot settings: 10-bit 4:4:4, speed 2, and
+  -screen         Use AVIF screenshot settings: 10-bit 4:4:4, speed 1, and
                   quality 75 by default. Uses tune=iq, falling back to
                   tune=ssim if rejected. Requires avifenc.
   -no-suffix      Omit size and quality suffixes from generated output names.
