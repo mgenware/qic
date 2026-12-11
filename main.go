@@ -22,22 +22,26 @@ Formats:
   avif  10-bit AVIF, speed 2, default quality 62; use -screen for screenshots
   jpeg  JPEG, maximum compression effort, default quality 85; use -q to override
 
-Requires ImageMagick 7's magick in PATH with support for the selected format.
-Optional -to format selects the output format; otherwise each input's format
-is inferred from its extension (including .jpg for JPEG).
-Optional -size geometry (e.g. 100x, x100, 100x100) is passed to magick -resize
-with > appended to fit the specified dimensions without ever upscaling.
-Optional -q quality (0-100) applies only to AVIF and JPEG, overriding the
-default quality of 62 for AVIF and 85 for JPEG.
-Optional -screen applies only to AVIF. It uses 10-bit 4:4:4, quality 75 by
-default, speed 2, and tune=iq (falling back to tune=ssim if unsupported).
-This mode requires avifenc; -q overrides its default quality.
+Options:
+  -screen         Use AVIF screenshot settings: 10-bit 4:4:4, speed 2, and
+                  quality 75 by default. Uses tune=iq, falling back to
+                  tune=ssim if rejected. Requires avifenc.
+  -size geometry  Fit within the given dimensions without upscaling, e.g.
+                  100x, x100, or 100x100. Passed to magick -resize with >.
+  -q quality      Set AVIF or JPEG quality (0-100). Defaults: 62 for AVIF,
+                  75 for AVIF with -screen, and 85 for JPEG.
+  -to format      Select the output format. Otherwise, infer it from each
+                  input's extension (including .jpg for JPEG).
 
-Input is a file or a glob pattern. Quote glob patterns to prevent shell expansion.
-Use **/ to match zero or more directory levels (without following symlinked directories).
-By default, output files are saved alongside their inputs. If specified,
-output may be an existing directory or, for one input, a file path.
-The output file's parent directory must already exist.
+Arguments:
+  input           A file or glob pattern. Quote patterns to prevent shell
+                  expansion. **/ matches zero or more directory levels
+                  without following symlinked directories.
+  output          Optional existing directory or, for one input, a file path.
+                  Defaults to saving alongside each input. A file path's
+                  parent directory must already exist.
+
+Requires ImageMagick 7's magick in PATH with support for the selected format.
 `
 
 func main() {
