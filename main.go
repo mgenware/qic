@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-const usage = `Usage: qic [-screen] [-size geometry] [-q quality] [-to format] <input> [output]
+const usage = `Usage: qic [-to format] [-size geometry] [-q quality] [-screen] [-no-suffix] <input> [output]
 
 Formats:
   webp  lossless WebP, maximum standard compression effort
@@ -23,15 +23,17 @@ Formats:
   jpeg  JPEG, maximum compression effort, default quality 85; use -q to override
 
 Options:
-  -screen         Use AVIF screenshot settings: 10-bit 4:4:4, speed 2, and
-                  quality 75 by default. Uses tune=iq, falling back to
-                  tune=ssim if rejected. Requires avifenc.
+  -to format      Select the output format. Otherwise, infer it from each
+                  input's extension (including .jpg for JPEG).
   -size geometry  Fit within the given dimensions without upscaling, e.g.
                   100x, x100, or 100x100. Passed to magick -resize with >.
   -q quality      Set AVIF or JPEG quality (0-100). Defaults: 62 for AVIF,
                   75 for AVIF with -screen, and 85 for JPEG.
-  -to format      Select the output format. Otherwise, infer it from each
-                  input's extension (including .jpg for JPEG).
+  -screen         Use AVIF screenshot settings: 10-bit 4:4:4, speed 2, and
+                  quality 75 by default. Uses tune=iq, falling back to
+                  tune=ssim if rejected. Requires avifenc.
+  -no-suffix      Omit size and quality suffixes from generated output names.
+                  Output paths must still not overwrite any input.
 
 Arguments:
   input           A file or glob pattern. Quote patterns to prevent shell
@@ -55,6 +57,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("qic", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() { fmt.Fprint(stderr, usage) }
+	noSuffix := flags.Bool("no-suffix", false, "omit option suffixes from generated output names")
 	screen := flags.Bool("screen", false, "AVIF screenshot settings (10-bit 4:4:4, quality 75, speed 2)")
 	size := flags.String("size", "", "maximum dimensions, resized without upscaling")
 	format := ""
@@ -135,7 +138,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 			}
 		}
 	}
-	outputs, err := planOutputs(inputs, formats, format == "", output, *size, qualities)
+	outputs, err := planOutputs(inputs, formats, format == "", output, *size, qualities, *noSuffix)
 	if err != nil {
 		return err
 	}
@@ -322,7 +325,7 @@ func escapeGlobPath(path string) string {
 	return escaped.String()
 }
 
-func planOutputs(inputs, formats []string, preserveExtension bool, output, size string, qualities []string) ([]string, error) {
+func planOutputs(inputs, formats []string, preserveExtension bool, output, size string, qualities []string, noSuffix bool) ([]string, error) {
 	outdir, outfile := "", ""
 	if output != "" {
 		info, err := os.Stat(output)
@@ -351,11 +354,13 @@ func planOutputs(inputs, formats []string, preserveExtension bool, output, size 
 	seen := make(map[string]bool)
 	for i, input := range inputs {
 		base := strings.TrimSuffix(filepath.Base(input), filepath.Ext(input))
-		if size != "" {
-			base += "_" + size
-		}
-		if qualities[i] != "" {
-			base += "_q" + qualities[i]
+		if !noSuffix {
+			if size != "" {
+				base += "_" + size
+			}
+			if qualities[i] != "" {
+				base += "_q" + qualities[i]
+			}
 		}
 		extension := "." + formats[i]
 		if preserveExtension {

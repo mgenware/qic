@@ -222,6 +222,7 @@ func TestScreenAVIFConversion(t *testing.T) {
 	}{
 		{"default settings", []string{"-screen", "-size", "100x", "-to", "avif"}, "75", "input_100x_q75.avif", false, false},
 		{"quality override", []string{"-screen", "-q", "80", "-to", "avif"}, "80", "input_q80.avif", false, false},
+		{"no suffix", []string{"-no-suffix", "-screen", "-size", "100x", "-to", "avif"}, "75", "input.avif", false, false},
 		{"fallback tune", []string{"-screen", "-to", "avif"}, "75", "input_q75.avif", true, true},
 	}
 	for _, tt := range tests {
@@ -337,6 +338,45 @@ func TestOutputNamesIncludeOptions(t *testing.T) {
 				t.Fatalf("output = %q", got)
 			}
 		})
+	}
+}
+
+func TestNoSuffix(t *testing.T) {
+	installFakeEncoder(t, "magick", "printf '%s\\n' \"$@\" > \"$QIC_LOG\"\n"+fakeMagick)
+	dir := t.TempDir()
+	log := filepath.Join(dir, "args.log")
+	t.Setenv("QIC_LOG", log)
+	input := filepath.Join(dir, "photo.PNG")
+	writeFile(t, input, "source")
+	outdir := filepath.Join(dir, "out")
+	if err := os.Mkdir(outdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		name       string
+		args       []string
+		output     string
+		encoderArg string
+	}{
+		{"size and quality", []string{"-no-suffix", "-size", "100x", "-q", "80", "-to", "jpeg", input}, filepath.Join(dir, "photo.jpeg"), "-resize\n100x>\n-quality\n80\n"},
+		{"default quality", []string{"-no-suffix", "-to", "avif", input}, filepath.Join(dir, "photo.avif"), "-quality\n62\n"},
+		{"inferred extension", []string{"-no-suffix", "-size", "100x", input, outdir}, filepath.Join(outdir, "photo.PNG"), "-resize\n100x>\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := run(tt.args, io.Discard, &bytes.Buffer{}); err != nil {
+				t.Fatal(err)
+			}
+			if got := readFile(t, tt.output); got != "converted" {
+				t.Fatalf("output = %q", got)
+			}
+			if args := readFile(t, log); !strings.Contains(args, tt.encoderArg) {
+				t.Fatalf("encoder arguments = %q, want %q", args, tt.encoderArg)
+			}
+		})
+	}
+	if got := readFile(t, input); got != "source" {
+		t.Fatalf("input changed: %q", got)
 	}
 }
 
@@ -546,6 +586,8 @@ func TestRunErrors(t *testing.T) {
 		{"overwrite input", []string{"-to", "webp", sameFormat, dir}, "would overwrite input"},
 		{"png overwrite input", []string{"-to", "png", input}, "would overwrite input"},
 		{"inferred overwrite input", []string{input}, "would overwrite input"},
+		{"no suffix overwrite input", []string{"-no-suffix", "-size", "100x", input}, "would overwrite input"},
+		{"no suffix colliding outputs", []string{"-no-suffix", "-size", "100x", "-to", "webp", filepath.Join(dir, "photo.*")}, "multiple inputs map"},
 		{"empty output", []string{"-to", "webp", input, ""}, "output must not be empty"},
 		{"missing size", []string{"-size"}, "flag needs an argument"},
 		{"unknown flag", []string{"-unknown", "-to", "webp", input}, "flag provided but not defined"},

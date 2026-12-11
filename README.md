@@ -33,7 +33,7 @@ is in your `PATH`. Alternatively, build from a local checkout with
 ## Usage
 
 ```text
-Usage: qic [-screen] [-size geometry] [-q quality] [-to format] <input> [output]
+Usage: qic [-to format] [-size geometry] [-q quality] [-screen] [-no-suffix] <input> [output]
 
 Formats:
   webp  lossless WebP, maximum standard compression effort
@@ -43,15 +43,17 @@ Formats:
   jpeg  JPEG, maximum compression effort, default quality 85; use -q to override
 
 Options:
-  -screen         Use AVIF screenshot settings: 10-bit 4:4:4, speed 2, and
-                  quality 75 by default. Uses tune=iq, falling back to
-                  tune=ssim if rejected. Requires avifenc.
+  -to format      Select the output format. Otherwise, infer it from each
+                  input's extension (including .jpg for JPEG).
   -size geometry  Fit within the given dimensions without upscaling, e.g.
                   100x, x100, or 100x100. Passed to magick -resize with >.
   -q quality      Set AVIF or JPEG quality (0-100). Defaults: 62 for AVIF,
                   75 for AVIF with -screen, and 85 for JPEG.
-  -to format      Select the output format. Otherwise, infer it from each
-                  input's extension (including .jpg for JPEG).
+  -screen         Use AVIF screenshot settings: 10-bit 4:4:4, speed 2, and
+                  quality 75 by default. Uses tune=iq, falling back to
+                  tune=ssim if rejected. Requires avifenc.
+  -no-suffix      Omit size and quality suffixes from generated output names.
+                  Output paths must still not overwrite any input.
 
 Arguments:
   input           A file or glob pattern. Quote patterns to prevent shell
@@ -96,6 +98,9 @@ qic -size 100x100 -to webp photo.png
 
 # Convert to AVIF with quality 80 instead of the default 62.
 qic -q 80 -to avif photo.png
+
+# Convert and resize without adding size or quality to the output name.
+qic -no-suffix -size 100x -q 80 -to avif photo.png
 
 # Convert a screenshot to 10-bit 4:4:4 AVIF with screenshot-focused settings.
 qic -screen -to avif screenshot.png
