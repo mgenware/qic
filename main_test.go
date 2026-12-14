@@ -238,7 +238,7 @@ fi
 	writeFile(t, input, "source")
 
 	var stderr bytes.Buffer
-	args := []string{"-size", "100x", "-scaled", "3", "-q", "80", "-size_cap_q", "1:62", "-to", "jpeg", input}
+	args := []string{"-size", "100x", "-scaled", "3", "-q", "80", "-size-cap-q", "1:62", "-to", "jpeg", input}
 	if err := run(args, io.Discard, &stderr); err != nil {
 		t.Fatalf("run: %v: %s", err, &stderr)
 	}
@@ -295,7 +295,7 @@ while [ "$i" -lt 1000 ]; do printf x; i=$((i + 1)); done > "$output"
 	writeFile(t, input, "source")
 
 	var stderr bytes.Buffer
-	if err := run([]string{"-q", "80", "-size_cap_q", "1:62", "-to", "jpeg", input}, io.Discard, &stderr); err != nil {
+	if err := run([]string{"-q", "80", "-size-cap-q", "1:62", "-to", "jpeg", input}, io.Discard, &stderr); err != nil {
 		t.Fatalf("run: %v: %s", err, &stderr)
 	}
 	output := filepath.Join(dir, "photo_q80.jpeg")
@@ -702,11 +702,11 @@ func TestRunErrors(t *testing.T) {
 		{"noninteger scaled divisor", []string{"-scaled", "2.5", input}, "scaled divisor must be a positive integer"},
 		{"unknown flag", []string{"-unknown", "-to", "webp", input}, "flag provided but not defined"},
 		{"missing quality", []string{"-q"}, "flag needs an argument"},
-		{"missing size cap quality", []string{"-size_cap_q"}, "flag needs an argument"},
-		{"invalid size cap format", []string{"-size_cap_q", "300", input}, "size_cap_q must be in the form"},
-		{"invalid size cap size", []string{"-size_cap_q", "0:62", input}, "size_cap_q size must be a positive number"},
-		{"invalid size cap quality", []string{"-size_cap_q", "300:101", input}, "size_cap_q quality must be an integer"},
-		{"size cap only supports quality formats", []string{"-size_cap_q", "300:62", "-to", "webp", input}, "-size_cap_q is only supported for avif and jpeg"},
+		{"missing size cap quality", []string{"-size-cap-q"}, "flag needs an argument"},
+		{"invalid size cap format", []string{"-size-cap-q", "300", input}, "size-cap-q must be in the form"},
+		{"invalid size cap size", []string{"-size-cap-q", "0:62", input}, "size-cap-q size must be a positive number"},
+		{"invalid size cap quality", []string{"-size-cap-q", "300:101", input}, "size-cap-q quality must be an integer"},
+		{"size cap only supports quality formats", []string{"-size-cap-q", "300:62", "-to", "webp", input}, "-size-cap-q is only supported for avif and jpeg"},
 		{"empty quality", []string{"-q", "", "-to", "jpeg", input}, "quality must be an integer between 0 and 100"},
 		{"negative quality", []string{"-q", "-1", "-to", "jpeg", input}, "quality must be an integer between 0 and 100"},
 		{"screen only supports avif", []string{"-screen", "-to", "jpeg", input}, "-screen is only supported for avif"},
