@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-const usage = `Usage: qic [-to format] [-size geometry] [-scaled divisor] [-q quality] [-screen] [-no-suffix] [-destroy] <input> [output]
+const usage = `Usage: qic [-to format] [-size geometry] [-scaled divisor] [-q quality] [-size_cap_q size_kb:quality] [-screen] [-no-suffix] [-destroy] <input> [output]
 
 Formats:
   webp  lossless WebP, maximum standard compression effort
@@ -31,6 +31,9 @@ Options:
                   dimension to one third.
   -q quality      Set AVIF or JPEG quality (0-100). Defaults: 62 for AVIF,
                   75 for AVIF with -screen, and 85 for JPEG.
+  -size_cap_q size_kb:quality
+                  If output exceeds size_kb (1 KB = 1000 bytes), retry once
+                  with the specified AVIF or JPEG quality, e.g. 300:62.
   -screen         Use AVIF screenshot settings: 10-bit 4:4:4, speed 1, and
                   quality 75 by default. Uses tune=iq, falling back to
                   tune=ssim if rejected. Requires avifenc.
@@ -92,6 +95,25 @@ func run(args []string, stdout, stderr io.Writer) error {
 		quality = strconv.Itoa(n)
 		return nil
 	})
+	sizeCapBytes := int64(0)
+	sizeCapQuality := ""
+	flags.Func("size_cap_q", "retry oversized output with the specified AVIF/JPEG quality", func(value string) error {
+		parts := strings.Split(value, ":")
+		if len(parts) != 2 {
+			return errors.New("size_cap_q must be in the form <size_kb>:<quality>, e.g. 300:62")
+		}
+		sizeKB, err := strconv.ParseInt(parts[0], 10, 64)
+		if err != nil || sizeKB <= 0 || sizeKB > int64(^uint64(0)>>1)/1000 {
+			return errors.New("size_cap_q size must be a positive number of kilobytes")
+		}
+		retryQuality, err := strconv.Atoi(parts[1])
+		if err != nil || retryQuality < 0 || retryQuality > 100 {
+			return errors.New("size_cap_q quality must be an integer between 0 and 100")
+		}
+		sizeCapBytes = sizeKB * 1000
+		sizeCapQuality = strconv.Itoa(retryQuality)
+		return nil
+	})
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -131,6 +153,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		if quality != "" && formats[i] != "avif" && formats[i] != "jpeg" {
 			return errors.New("-q is only supported for avif and jpeg; webp, jxl, and png are always lossless")
+		}
+		if sizeCapQuality != "" && formats[i] != "avif" && formats[i] != "jpeg" {
+			return errors.New("-size_cap_q is only supported for avif and jpeg")
 		}
 		if *screen && formats[i] != "avif" {
 			return errors.New("-screen is only supported for avif")
@@ -176,18 +201,30 @@ func run(args []string, stdout, stderr io.Writer) error {
 		if formats[i] == "webp" || formats[i] == "jxl" {
 			encoderQuality = "100"
 		}
-		if *screen {
-			if err := convertScreenAVIF(encoder, screenEncoder, input, outputs[i], *size, scaled, encoderQuality, stderr); err != nil {
-				return err
+		convertInput := func(quality string) error {
+			if *screen {
+				return convertScreenAVIF(encoder, screenEncoder, input, outputs[i], *size, scaled, quality, stderr)
 			}
-		} else {
-			if err := convert(encoder, formats[i], input, outputs[i], *size, scaled, encoderQuality, stderr); err != nil {
-				return err
-			}
+			return convert(encoder, formats[i], input, outputs[i], *size, scaled, quality, stderr)
+		}
+		if err := convertInput(encoderQuality); err != nil {
+			return err
 		}
 		outputInfo, err := os.Stat(outputs[i])
 		if err != nil {
 			return fmt.Errorf("inspect output %q: %w", outputs[i], err)
+		}
+		if sizeCapBytes > 0 && outputInfo.Size() > sizeCapBytes {
+			if _, err := fmt.Fprintf(stderr, "qic: output %q exceeds %d KB; retrying with -q %s\n", outputs[i], sizeCapBytes/1000, sizeCapQuality); err != nil {
+				return fmt.Errorf("report size-cap retry for %q: %w", input, err)
+			}
+			if err := convertInput(sizeCapQuality); err != nil {
+				return err
+			}
+			outputInfo, err = os.Stat(outputs[i])
+			if err != nil {
+				return fmt.Errorf("inspect output %q after size-cap retry: %w", outputs[i], err)
+			}
 		}
 		change := "n/a"
 		if inputInfo.Size() > 0 {

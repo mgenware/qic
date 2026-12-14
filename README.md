@@ -33,7 +33,7 @@ is in your `PATH`. Alternatively, build from a local checkout with
 ## Usage
 
 ```text
-Usage: qic [-to format] [-size geometry] [-scaled divisor] [-q quality] [-screen] [-no-suffix] [-destroy] <input> [output]
+Usage: qic [-to format] [-size geometry] [-scaled divisor] [-q quality] [-size_cap_q size_kb:quality] [-screen] [-no-suffix] [-destroy] <input> [output]
 
 Formats:
   webp  lossless WebP, maximum standard compression effort
@@ -51,6 +51,9 @@ Options:
                   dimension to one third.
   -q quality      Set AVIF or JPEG quality (0-100). Defaults: 62 for AVIF,
                   75 for AVIF with -screen, and 85 for JPEG.
+  -size_cap_q size_kb:quality
+                  If output exceeds size_kb (1 KB = 1000 bytes), retry once
+                  with the specified AVIF or JPEG quality, e.g. 300:62.
   -screen         Use AVIF screenshot settings: 10-bit 4:4:4, speed 1, and
                   quality 75 by default. Uses tune=iq, falling back to
                   tune=ssim if rejected. Requires avifenc.
@@ -107,6 +110,9 @@ qic -destroy -to webp photo.png
 
 # Convert to AVIF with quality 80 instead of the default 62.
 qic -q 80 -to avif photo.png
+
+# If the JPEG exceeds 300 KB, retry it with quality 62.
+qic -q 85 -size_cap_q 300:62 -to jpeg photo.png
 
 # Convert and resize without adding size or quality to the output name.
 qic -no-suffix -size 100x -q 80 -to avif photo.png

@@ -214,6 +214,103 @@ func TestQualityArguments(t *testing.T) {
 	}
 }
 
+func TestSizeCapQualityRetry(t *testing.T) {
+	installFakeEncoder(t, "magick", `printf '%s\n' "$@" >> "$QIC_LOG"
+printf '%s\n' '---' >> "$QIC_LOG"
+quality=
+previous=
+for arg do
+  if [ "$previous" = "-quality" ]; then quality=$arg; fi
+  previous=$arg
+  output=$arg
+done
+if [ "$quality" = "80" ]; then
+  i=0
+  while [ "$i" -lt 1001 ]; do printf x; i=$((i + 1)); done > "$output"
+else
+  printf small > "$output"
+fi
+`)
+	dir := t.TempDir()
+	log := filepath.Join(dir, "args.log")
+	t.Setenv("QIC_LOG", log)
+	input := filepath.Join(dir, "photo.png")
+	writeFile(t, input, "source")
+
+	var stderr bytes.Buffer
+	args := []string{"-size", "100x", "-scaled", "3", "-q", "80", "-size_cap_q", "1:62", "-to", "jpeg", input}
+	if err := run(args, io.Discard, &stderr); err != nil {
+		t.Fatalf("run: %v: %s", err, &stderr)
+	}
+	output := filepath.Join(dir, "photo_100x_x0.3_q80.jpeg")
+	if got := readFile(t, output); got != "small" {
+		t.Fatalf("output after retry = %q", got)
+	}
+	if !strings.Contains(stderr.String(), "retrying with -q 62") {
+		t.Fatalf("missing retry report: %q", stderr.String())
+	}
+
+	logContents := strings.TrimSpace(strings.TrimSuffix(readFile(t, log), "---\n"))
+	calls := strings.Split(logContents, "\n---\n")
+	if len(calls) != 2 {
+		t.Fatalf("encoder calls = %d, want 2: %q", len(calls), calls)
+	}
+	first, second := strings.Split(calls[0], "\n"), strings.Split(calls[1], "\n")
+	if len(first) != len(second) || first[0] != input || second[0] != input {
+		t.Fatalf("unexpected retry arguments: first=%q second=%q", first, second)
+	}
+	qualityIndex := -1
+	for i := 1; i < len(first)-1; i++ {
+		if first[i-1] == "-quality" {
+			qualityIndex = i
+			break
+		}
+	}
+	if qualityIndex < 0 || first[qualityIndex] != "80" || second[qualityIndex] != "62" {
+		t.Fatalf("unexpected quality arguments: first=%q second=%q", first, second)
+	}
+	for i := range first {
+		if i == qualityIndex || i == len(first)-1 {
+			continue
+		}
+		if first[i] != second[i] {
+			t.Fatalf("non-quality arguments changed at %d: first=%q second=%q", i, first, second)
+		}
+	}
+	if !strings.HasSuffix(first[len(first)-1], ".jpeg") || !strings.HasSuffix(second[len(second)-1], ".jpeg") {
+		t.Fatalf("unexpected output arguments: first=%q second=%q", first[len(first)-1], second[len(second)-1])
+	}
+}
+
+func TestSizeCapQualityDoesNotRetryAtLimit(t *testing.T) {
+	installFakeEncoder(t, "magick", `printf '%s\n' "$@" >> "$QIC_LOG"
+for output do :; done
+i=0
+while [ "$i" -lt 1000 ]; do printf x; i=$((i + 1)); done > "$output"
+`)
+	dir := t.TempDir()
+	log := filepath.Join(dir, "args.log")
+	t.Setenv("QIC_LOG", log)
+	input := filepath.Join(dir, "photo.png")
+	writeFile(t, input, "source")
+
+	var stderr bytes.Buffer
+	if err := run([]string{"-q", "80", "-size_cap_q", "1:62", "-to", "jpeg", input}, io.Discard, &stderr); err != nil {
+		t.Fatalf("run: %v: %s", err, &stderr)
+	}
+	output := filepath.Join(dir, "photo_q80.jpeg")
+	info, err := os.Stat(output)
+	if err != nil || info.Size() != 1000 {
+		t.Fatalf("output size = %v, error = %v; want exactly 1000 bytes", info, err)
+	}
+	if strings.Count(readFile(t, log), "-quality\n") != 1 {
+		t.Fatalf("unexpected retry at cap: %q", readFile(t, log))
+	}
+	if strings.Contains(stderr.String(), "retrying") {
+		t.Fatalf("unexpected retry report: %q", stderr.String())
+	}
+}
+
 func TestScreenAVIFConversion(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -605,6 +702,11 @@ func TestRunErrors(t *testing.T) {
 		{"noninteger scaled divisor", []string{"-scaled", "2.5", input}, "scaled divisor must be a positive integer"},
 		{"unknown flag", []string{"-unknown", "-to", "webp", input}, "flag provided but not defined"},
 		{"missing quality", []string{"-q"}, "flag needs an argument"},
+		{"missing size cap quality", []string{"-size_cap_q"}, "flag needs an argument"},
+		{"invalid size cap format", []string{"-size_cap_q", "300", input}, "size_cap_q must be in the form"},
+		{"invalid size cap size", []string{"-size_cap_q", "0:62", input}, "size_cap_q size must be a positive number"},
+		{"invalid size cap quality", []string{"-size_cap_q", "300:101", input}, "size_cap_q quality must be an integer"},
+		{"size cap only supports quality formats", []string{"-size_cap_q", "300:62", "-to", "webp", input}, "-size_cap_q is only supported for avif and jpeg"},
 		{"empty quality", []string{"-q", "", "-to", "jpeg", input}, "quality must be an integer between 0 and 100"},
 		{"negative quality", []string{"-q", "-1", "-to", "jpeg", input}, "quality must be an integer between 0 and 100"},
 		{"screen only supports avif", []string{"-screen", "-to", "jpeg", input}, "-screen is only supported for avif"},
