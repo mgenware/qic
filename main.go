@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +14,7 @@ import (
 	"strings"
 )
 
-const usage = `Usage: qic [-to format] [-size geometry] [-scaled divisor] [-q quality] [-size-cap-q size_kb:quality] [-screen] [-no-suffix] [-destroy] <input> [output]
+const usage = `Usage: qic [-to format] [-size geometry] [-scale factor] [-q quality] [-size-cap-q size_kb:quality] [-screen] [-no-suffix] [-destroy] <input> [output]
 
 Formats:
   webp  lossless WebP, maximum standard compression effort
@@ -27,8 +28,8 @@ Options:
                   input's extension (including .jpg for JPEG).
   -size geometry  Fit within the given dimensions without upscaling, e.g.
                   100x, x100, or 100x100. Passed to magick -resize with >.
-  -scaled divisor Downscale by the given integer factor, e.g. 3 reduces each
-                  dimension to one third.
+  -scale factor   Scale the image by a positive multiplier or ratio, e.g.
+                  0.333 or 1/3. Cannot be used with -size.
   -q quality      Set AVIF or JPEG quality (0-100). Defaults: 62 for AVIF,
                   75 for AVIF with -screen, and 85 for JPEG.
   -size-cap-q size_kb:quality
@@ -67,13 +68,13 @@ func run(args []string, stdout, stderr io.Writer) error {
 	noSuffix := flags.Bool("no-suffix", false, "omit option suffixes from generated output names")
 	screen := flags.Bool("screen", false, "AVIF screenshot settings (10-bit 4:4:4, quality 75, speed 1)")
 	size := flags.String("size", "", "maximum dimensions, resized without upscaling")
-	scaled := 0
-	flags.Func("scaled", "downscale by the given integer factor", func(value string) error {
-		n, err := strconv.Atoi(value)
-		if err != nil || n < 1 {
-			return errors.New("scaled divisor must be a positive integer")
+	scale := float64(0)
+	flags.Func("scale", "resize image by a positive multiplier or ratio", func(value string) error {
+		n, err := parseScale(value)
+		if err != nil {
+			return err
 		}
-		scaled = n
+		scale = n
 		return nil
 	})
 	format := ""
@@ -123,6 +124,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	args = flags.Args()
 	if len(args) < 1 || len(args) > 2 {
 		return errors.New(usage)
+	}
+	if *size != "" && scale > 0 {
+		return errors.New("-size and -scale cannot be used together")
 	}
 
 	inputs, err := findInputs(args[0])
@@ -176,7 +180,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 			}
 		}
 	}
-	outputs, err := planOutputs(inputs, formats, format == "", output, *size, scaled, qualities, *noSuffix)
+	outputs, err := planOutputs(inputs, formats, format == "", output, *size, scale, qualities, *noSuffix)
 	if err != nil {
 		return err
 	}
@@ -203,9 +207,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		convertInput := func(quality string) error {
 			if *screen {
-				return convertScreenAVIF(encoder, screenEncoder, input, outputs[i], *size, scaled, quality, stderr)
+				return convertScreenAVIF(encoder, screenEncoder, input, outputs[i], *size, scale, quality, stderr)
 			}
-			return convert(encoder, formats[i], input, outputs[i], *size, scaled, quality, stderr)
+			return convert(encoder, formats[i], input, outputs[i], *size, scale, quality, stderr)
 		}
 		if err := convertInput(encoderQuality); err != nil {
 			return err
@@ -248,6 +252,32 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 	return nil
+}
+
+func parseScale(value string) (float64, error) {
+	var scale float64
+	if strings.Contains(value, "/") {
+		parts := strings.Split(value, "/")
+		if len(parts) != 2 {
+			return 0, errors.New("scale must be a positive number or ratio, e.g. 0.333 or 1/3")
+		}
+		numerator, numeratorErr := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+		denominator, denominatorErr := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+		if numeratorErr != nil || denominatorErr != nil || numerator <= 0 || denominator <= 0 {
+			return 0, errors.New("scale must be a positive number or ratio, e.g. 0.333 or 1/3")
+		}
+		scale = numerator / denominator
+	} else {
+		n, err := strconv.ParseFloat(value, 64)
+		if err != nil {
+			return 0, errors.New("scale must be a positive number or ratio, e.g. 0.333 or 1/3")
+		}
+		scale = n
+	}
+	if scale <= 0 || math.IsNaN(scale) || math.IsInf(scale, 0) {
+		return 0, errors.New("scale must be a positive number or ratio, e.g. 0.333 or 1/3")
+	}
+	return scale, nil
 }
 
 func findInputs(pattern string) ([]string, error) {
@@ -380,7 +410,7 @@ func escapeGlobPath(path string) string {
 	return escaped.String()
 }
 
-func planOutputs(inputs, formats []string, preserveExtension bool, output, size string, scaled int, qualities []string, noSuffix bool) ([]string, error) {
+func planOutputs(inputs, formats []string, preserveExtension bool, output, size string, scale float64, qualities []string, noSuffix bool) ([]string, error) {
 	outdir, outfile := "", ""
 	if output != "" {
 		info, err := os.Stat(output)
@@ -413,8 +443,8 @@ func planOutputs(inputs, formats []string, preserveExtension bool, output, size 
 			if size != "" {
 				base += "_" + size
 			}
-			if scaled != 0 {
-				base += "_x" + strconv.FormatFloat(1/float64(scaled), 'f', 1, 64)
+			if scale > 0 {
+				base += "_x" + strconv.FormatFloat(scale, 'f', 1, 64)
 			}
 			if qualities[i] != "" {
 				base += "_q" + qualities[i]
@@ -458,7 +488,7 @@ func planOutputs(inputs, formats []string, preserveExtension bool, output, size 
 	return outputs, nil
 }
 
-func convert(encoder, format, input, output, size string, scaled int, quality string, stderr io.Writer) error {
+func convert(encoder, format, input, output, size string, scale float64, quality string, stderr io.Writer) error {
 	temp, err := os.CreateTemp(filepath.Dir(output), ".qic-*."+format)
 	if err != nil {
 		return fmt.Errorf("prepare output %q: %w", output, err)
@@ -473,10 +503,8 @@ func convert(encoder, format, input, output, size string, scaled int, quality st
 	if size != "" {
 		args = append(args, "-resize", size+">")
 	}
-	if scaled != 0 {
-		percentage := strconv.FormatFloat(100/float64(scaled), 'f', 6, 64)
-		percentage = strings.TrimRight(strings.TrimRight(percentage, "0"), ".")
-		args = append(args, "-resize", percentage+"%")
+	if scale > 0 {
+		args = append(args, "-resize", scalePercentage(scale))
 	}
 	if quality != "" {
 		args = append(args, "-quality", quality)
@@ -506,7 +534,16 @@ func convert(encoder, format, input, output, size string, scaled int, quality st
 	return nil
 }
 
-func convertScreenAVIF(magick, avifenc, input, output, size string, scaled int, quality string, stderr io.Writer) error {
+func scalePercentage(scale float64) string {
+	percentage := strconv.FormatFloat(scale*100, 'f', 6, 64)
+	percentage = strings.TrimRight(strings.TrimRight(percentage, "0"), ".")
+	if percentage == "0" {
+		percentage = strconv.FormatFloat(scale*100, 'f', -1, 64)
+	}
+	return percentage + "%"
+}
+
+func convertScreenAVIF(magick, avifenc, input, output, size string, scale float64, quality string, stderr io.Writer) error {
 	pngTemp, err := os.CreateTemp(filepath.Dir(output), ".qic-*.png")
 	if err != nil {
 		return fmt.Errorf("prepare screenshot input %q: %w", input, err)
@@ -534,10 +571,8 @@ func convertScreenAVIF(magick, avifenc, input, output, size string, scaled int, 
 	if size != "" {
 		magickArgs = append(magickArgs, "-resize", size+">")
 	}
-	if scaled != 0 {
-		percentage := strconv.FormatFloat(100/float64(scaled), 'f', 6, 64)
-		percentage = strings.TrimRight(strings.TrimRight(percentage, "0"), ".")
-		magickArgs = append(magickArgs, "-resize", percentage+"%")
+	if scale > 0 {
+		magickArgs = append(magickArgs, "-resize", scalePercentage(scale))
 	}
 	magickArgs = append(magickArgs, pngPath)
 	magickCmd := exec.Command(magick, magickArgs...)

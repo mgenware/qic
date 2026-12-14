@@ -238,11 +238,11 @@ fi
 	writeFile(t, input, "source")
 
 	var stderr bytes.Buffer
-	args := []string{"-size", "100x", "-scaled", "3", "-q", "80", "-size-cap-q", "1:62", "-to", "jpeg", input}
+	args := []string{"-scale", "1/3", "-q", "80", "-size-cap-q", "1:62", "-to", "jpeg", input}
 	if err := run(args, io.Discard, &stderr); err != nil {
 		t.Fatalf("run: %v: %s", err, &stderr)
 	}
-	output := filepath.Join(dir, "photo_100x_x0.3_q80.jpeg")
+	output := filepath.Join(dir, "photo_x0.3_q80.jpeg")
 	if got := readFile(t, output); got != "small" {
 		t.Fatalf("output after retry = %q", got)
 	}
@@ -321,7 +321,7 @@ func TestScreenAVIFConversion(t *testing.T) {
 		wantFallback bool
 	}{
 		{"default settings", []string{"-screen", "-size", "100x", "-to", "avif"}, "75", "input_100x_q75.avif", false, false},
-		{"scaled", []string{"-screen", "-scaled", "3", "-to", "avif"}, "75", "input_x0.3_q75.avif", false, false},
+		{"scale", []string{"-screen", "-scale", "1/3", "-to", "avif"}, "75", "input_x0.3_q75.avif", false, false},
 		{"quality override", []string{"-screen", "-q", "80", "-to", "avif"}, "80", "input_q80.avif", false, false},
 		{"no suffix", []string{"-no-suffix", "-screen", "-size", "100x", "-to", "avif"}, "75", "input.avif", false, false},
 		{"fallback tune", []string{"-screen", "-to", "avif"}, "75", "input_q75.avif", true, true},
@@ -359,9 +359,9 @@ func TestScreenAVIFConversion(t *testing.T) {
 				!reflect.DeepEqual(magickArgs[:2], []string{input, "-resize"}) {
 				t.Fatalf("missing resize arguments: %q", magickArgs)
 			}
-			if strings.Contains(strings.Join(tt.flags, " "), "-scaled") &&
+			if strings.Contains(strings.Join(tt.flags, " "), "-scale") &&
 				!strings.Contains(strings.Join(magickArgs, "\n"), "-resize\n33.333333%\n") {
-				t.Fatalf("missing scaled arguments: %q", magickArgs)
+				t.Fatalf("missing scale arguments: %q", magickArgs)
 			}
 
 			avifencArgs := strings.Split(strings.TrimSpace(readFile(t, avifencLog)), "\n")
@@ -429,7 +429,7 @@ func TestOutputNamesIncludeOptions(t *testing.T) {
 		output string
 	}{
 		{"size", []string{"-size", "100x", "-to", "webp", input}, "photo_100x.webp"},
-		{"scaled", []string{"-scaled", "3", "-to", "webp", input}, "photo_x0.3.webp"},
+		{"scale", []string{"-scale", "1/3", "-to", "webp", input}, "photo_x0.3.webp"},
 		{"size and quality", []string{"-size", "100x100", "-q", "85", "-to", "jpeg", input}, "photo_100x100_q85.jpeg"},
 		{"quality only", []string{"-q", "85", "-to", "avif", input}, "photo_q85.avif"},
 		{"format only", []string{"-to", "webp", input}, "photo.webp"},
@@ -442,6 +442,37 @@ func TestOutputNamesIncludeOptions(t *testing.T) {
 			}
 			if got := readFile(t, filepath.Join(dir, tt.output)); got != "converted" {
 				t.Fatalf("output = %q", got)
+			}
+		})
+	}
+}
+
+func TestScaleArgumentForms(t *testing.T) {
+	installFakeEncoder(t, "magick", "printf '%s\\n' \"$@\" > \"$QIC_LOG\"\n"+fakeMagick)
+	dir := t.TempDir()
+	log := filepath.Join(dir, "args.log")
+	t.Setenv("QIC_LOG", log)
+	input := filepath.Join(dir, "photo.source")
+	writeFile(t, input, "source")
+
+	for _, tt := range []struct {
+		name       string
+		value      string
+		percentage string
+		suffix     string
+	}{
+		{"decimal", "0.5", "50%", "x0.5"},
+		{"ratio", "1/3", "33.333333%", "x0.3"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := run([]string{"-scale", tt.value, "-to", "png", input}, io.Discard, &bytes.Buffer{}); err != nil {
+				t.Fatal(err)
+			}
+			if got := readFile(t, filepath.Join(dir, "photo_"+tt.suffix+".png")); got != "converted" {
+				t.Fatalf("output = %q", got)
+			}
+			if args := readFile(t, log); !strings.Contains(args, "-resize\n"+tt.percentage+"\n") {
+				t.Fatalf("resize arguments = %q, want percentage %q", args, tt.percentage)
 			}
 		})
 	}
@@ -466,7 +497,7 @@ func TestNoSuffix(t *testing.T) {
 		encoderArg string
 	}{
 		{"size and quality", []string{"-no-suffix", "-size", "100x", "-q", "80", "-to", "jpeg", input}, filepath.Join(dir, "photo.jpeg"), "-resize\n100x>\n-quality\n80\n"},
-		{"scaled", []string{"-no-suffix", "-scaled", "3", "-to", "jpeg", input}, filepath.Join(dir, "photo.jpeg"), "-resize\n33.333333%\n"},
+		{"scale", []string{"-no-suffix", "-scale", "1/3", "-to", "jpeg", input}, filepath.Join(dir, "photo.jpeg"), "-resize\n33.333333%\n"},
 		{"default quality", []string{"-no-suffix", "-to", "avif", input}, filepath.Join(dir, "photo.avif"), "-quality\n62\n"},
 		{"inferred extension", []string{"-no-suffix", "-size", "100x", input, outdir}, filepath.Join(outdir, "photo.PNG"), "-resize\n100x>\n"},
 	} {
@@ -697,9 +728,11 @@ func TestRunErrors(t *testing.T) {
 		{"no suffix colliding outputs", []string{"-no-suffix", "-size", "100x", "-to", "webp", filepath.Join(dir, "photo.*")}, "multiple inputs map"},
 		{"empty output", []string{"-to", "webp", input, ""}, "output must not be empty"},
 		{"missing size", []string{"-size"}, "flag needs an argument"},
-		{"missing scaled divisor", []string{"-scaled"}, "flag needs an argument"},
-		{"zero scaled divisor", []string{"-scaled", "0", input}, "scaled divisor must be a positive integer"},
-		{"noninteger scaled divisor", []string{"-scaled", "2.5", input}, "scaled divisor must be a positive integer"},
+		{"missing scale", []string{"-scale"}, "flag needs an argument"},
+		{"zero scale", []string{"-scale", "0", input}, "scale must be a positive number or ratio"},
+		{"zero ratio denominator", []string{"-scale", "1/0", input}, "scale must be a positive number or ratio"},
+		{"invalid scale", []string{"-scale", "invalid", input}, "scale must be a positive number or ratio"},
+		{"size and scale are mutually exclusive", []string{"-size", "100x", "-scale", "1/3", input}, "-size and -scale cannot be used together"},
 		{"unknown flag", []string{"-unknown", "-to", "webp", input}, "flag provided but not defined"},
 		{"missing quality", []string{"-q"}, "flag needs an argument"},
 		{"missing size cap quality", []string{"-size-cap-q"}, "flag needs an argument"},
@@ -953,9 +986,9 @@ func TestRealResize(t *testing.T) {
 			})
 		}
 	}
-	t.Run("scaled", func(t *testing.T) {
+	t.Run("scale ratio", func(t *testing.T) {
 		var stderr bytes.Buffer
-		if err := run([]string{"-scaled", "3", "-to", "png", input}, io.Discard, &stderr); err != nil {
+		if err := run([]string{"-scale", "1/3", "-to", "png", input}, io.Discard, &stderr); err != nil {
 			t.Fatalf("%v: %s", err, &stderr)
 		}
 		output, err := exec.Command(magick, "identify", "-format", "%wx%h", filepath.Join(dir, "input_x0.3.png")).CombinedOutput()
