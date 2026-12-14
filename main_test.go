@@ -174,12 +174,15 @@ func TestReportWriteFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer writer.Close()
-	err := run([]string{"-to", "webp", input}, writer, &bytes.Buffer{})
+	err := run([]string{"-destroy", "-to", "webp", input}, writer, &bytes.Buffer{})
 	if !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatalf("error = %v, want closed pipe", err)
 	}
 	if got := readFile(t, filepath.Join(dir, "input.webp")); got != "converted" {
 		t.Fatalf("output = %q", got)
+	}
+	if got := readFile(t, input); got != "source" {
+		t.Fatalf("input changed after report failure: %q", got)
 	}
 }
 
@@ -631,7 +634,7 @@ func TestConversionFailurePreservesOutput(t *testing.T) {
 	writeFile(t, input, "source")
 	writeFile(t, output, "old")
 	var stdout, stderr bytes.Buffer
-	err := run([]string{"-to", "webp", input, dir}, &stdout, &stderr)
+	err := run([]string{"-destroy", "-to", "webp", input, dir}, &stdout, &stderr)
 	if err == nil || !strings.Contains(stderr.String(), "encoder failed") {
 		t.Fatalf("error = %v, stderr = %q", err, stderr.String())
 	}
@@ -641,9 +644,30 @@ func TestConversionFailurePreservesOutput(t *testing.T) {
 	if got := readFile(t, output); got != "old" {
 		t.Fatalf("output changed: %q", got)
 	}
+	if got := readFile(t, input); got != "source" {
+		t.Fatalf("input changed after failed conversion: %q", got)
+	}
 	matches, err := filepath.Glob(filepath.Join(dir, ".qic-*"))
 	if err != nil || len(matches) != 0 {
 		t.Fatalf("temporary files = %q, error = %v", matches, err)
+	}
+}
+
+func TestDestroyAfterSuccessfulConversion(t *testing.T) {
+	installFakeEncoder(t, "magick", fakeMagick)
+	dir := t.TempDir()
+	input := filepath.Join(dir, "input.png")
+	output := filepath.Join(dir, "input.webp")
+	writeFile(t, input, "source")
+
+	if err := run([]string{"-destroy", "-to", "webp", input}, io.Discard, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, output); got != "converted" {
+		t.Fatalf("output = %q", got)
+	}
+	if _, err := os.Stat(input); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("input still exists or stat failed: %v", err)
 	}
 }
 

@@ -33,7 +33,7 @@ is in your `PATH`. Alternatively, build from a local checkout with
 ## Usage
 
 ```text
-Usage: qic [-to format] [-size geometry] [-scaled divisor] [-q quality] [-screen] [-no-suffix] <input> [output]
+Usage: qic [-to format] [-size geometry] [-scaled divisor] [-q quality] [-screen] [-no-suffix] [-destroy] <input> [output]
 
 Formats:
   webp  lossless WebP, maximum standard compression effort
@@ -56,6 +56,7 @@ Options:
                   tune=ssim if rejected. Requires avifenc.
   -no-suffix      Omit size and quality suffixes from generated output names.
                   Output paths must still not overwrite any input.
+  -destroy        Delete each input after its conversion succeeds.
 
 Arguments:
   input           A file or glob pattern. Quote patterns to prevent shell
@@ -100,6 +101,9 @@ qic -size 100x100 -to webp photo.png
 
 # Downscale both dimensions to one third.
 qic -scaled 3 photo.png
+
+# Delete the source after successfully converting it.
+qic -destroy -to webp photo.png
 
 # Convert to AVIF with quality 80 instead of the default 62.
 qic -q 80 -to avif photo.png

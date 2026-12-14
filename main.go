@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-const usage = `Usage: qic [-to format] [-size geometry] [-scaled divisor] [-q quality] [-screen] [-no-suffix] <input> [output]
+const usage = `Usage: qic [-to format] [-size geometry] [-scaled divisor] [-q quality] [-screen] [-no-suffix] [-destroy] <input> [output]
 
 Formats:
   webp  lossless WebP, maximum standard compression effort
@@ -36,6 +36,7 @@ Options:
                   tune=ssim if rejected. Requires avifenc.
   -no-suffix      Omit size and quality suffixes from generated output names.
                   Output paths must still not overwrite any input.
+  -destroy        Delete each input after its conversion succeeds.
 
 Arguments:
   input           A file or glob pattern. Quote patterns to prevent shell
@@ -59,6 +60,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("qic", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() { fmt.Fprint(stderr, usage) }
+	destroy := flags.Bool("destroy", false, "delete each input after its conversion succeeds")
 	noSuffix := flags.Bool("no-suffix", false, "omit option suffixes from generated output names")
 	screen := flags.Bool("screen", false, "AVIF screenshot settings (10-bit 4:4:4, quality 75, speed 1)")
 	size := flags.String("size", "", "maximum dimensions, resized without upscaling")
@@ -201,6 +203,11 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		if _, err := fmt.Fprintf(stdout, "%s %s\n", change, outputs[i]); err != nil {
 			return fmt.Errorf("report output %q: %w", outputs[i], err)
+		}
+		if *destroy {
+			if err := os.Remove(input); err != nil {
+				return fmt.Errorf("delete input %q: %w", input, err)
+			}
 		}
 	}
 	return nil
