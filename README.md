@@ -33,7 +33,7 @@ is in your `PATH`. Alternatively, build from a local checkout with
 ## Usage
 
 ```text
-Usage: qic [-to format] [-size geometry] [-q quality] [-screen] [-no-suffix] <input> [output]
+Usage: qic [-to format] [-size geometry] [-scaled divisor] [-q quality] [-screen] [-no-suffix] <input> [output]
 
 Formats:
   webp  lossless WebP, maximum standard compression effort
@@ -47,6 +47,8 @@ Options:
                   input's extension (including .jpg for JPEG).
   -size geometry  Fit within the given dimensions without upscaling, e.g.
                   100x, x100, or 100x100. Passed to magick -resize with >.
+  -scaled divisor Downscale by the given integer factor, e.g. 3 reduces each
+                  dimension to one third.
   -q quality      Set AVIF or JPEG quality (0-100). Defaults: 62 for AVIF,
                   75 for AVIF with -screen, and 85 for JPEG.
   -screen         Use AVIF screenshot settings: 10-bit 4:4:4, speed 1, and
@@ -95,6 +97,9 @@ qic -size x100 -to jxl 'photos/*.png' converted/
 
 # Fit the output within 100 by 100 pixels.
 qic -size 100x100 -to webp photo.png
+
+# Downscale both dimensions to one third.
+qic -scaled 3 photo.png
 
 # Convert to AVIF with quality 80 instead of the default 62.
 qic -q 80 -to avif photo.png

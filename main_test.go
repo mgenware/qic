@@ -221,6 +221,7 @@ func TestScreenAVIFConversion(t *testing.T) {
 		wantFallback bool
 	}{
 		{"default settings", []string{"-screen", "-size", "100x", "-to", "avif"}, "75", "input_100x_q75.avif", false, false},
+		{"scaled", []string{"-screen", "-scaled", "3", "-to", "avif"}, "75", "input_x0.3_q75.avif", false, false},
 		{"quality override", []string{"-screen", "-q", "80", "-to", "avif"}, "80", "input_q80.avif", false, false},
 		{"no suffix", []string{"-no-suffix", "-screen", "-size", "100x", "-to", "avif"}, "75", "input.avif", false, false},
 		{"fallback tune", []string{"-screen", "-to", "avif"}, "75", "input_q75.avif", true, true},
@@ -257,6 +258,10 @@ func TestScreenAVIFConversion(t *testing.T) {
 			if strings.Contains(strings.Join(tt.flags, " "), "-size") &&
 				!reflect.DeepEqual(magickArgs[:2], []string{input, "-resize"}) {
 				t.Fatalf("missing resize arguments: %q", magickArgs)
+			}
+			if strings.Contains(strings.Join(tt.flags, " "), "-scaled") &&
+				!strings.Contains(strings.Join(magickArgs, "\n"), "-resize\n33.333333%\n") {
+				t.Fatalf("missing scaled arguments: %q", magickArgs)
 			}
 
 			avifencArgs := strings.Split(strings.TrimSpace(readFile(t, avifencLog)), "\n")
@@ -324,6 +329,7 @@ func TestOutputNamesIncludeOptions(t *testing.T) {
 		output string
 	}{
 		{"size", []string{"-size", "100x", "-to", "webp", input}, "photo_100x.webp"},
+		{"scaled", []string{"-scaled", "3", "-to", "webp", input}, "photo_x0.3.webp"},
 		{"size and quality", []string{"-size", "100x100", "-q", "85", "-to", "jpeg", input}, "photo_100x100_q85.jpeg"},
 		{"quality only", []string{"-q", "85", "-to", "avif", input}, "photo_q85.avif"},
 		{"format only", []string{"-to", "webp", input}, "photo.webp"},
@@ -360,6 +366,7 @@ func TestNoSuffix(t *testing.T) {
 		encoderArg string
 	}{
 		{"size and quality", []string{"-no-suffix", "-size", "100x", "-q", "80", "-to", "jpeg", input}, filepath.Join(dir, "photo.jpeg"), "-resize\n100x>\n-quality\n80\n"},
+		{"scaled", []string{"-no-suffix", "-scaled", "3", "-to", "jpeg", input}, filepath.Join(dir, "photo.jpeg"), "-resize\n33.333333%\n"},
 		{"default quality", []string{"-no-suffix", "-to", "avif", input}, filepath.Join(dir, "photo.avif"), "-quality\n62\n"},
 		{"inferred extension", []string{"-no-suffix", "-size", "100x", input, outdir}, filepath.Join(outdir, "photo.PNG"), "-resize\n100x>\n"},
 	} {
@@ -590,6 +597,9 @@ func TestRunErrors(t *testing.T) {
 		{"no suffix colliding outputs", []string{"-no-suffix", "-size", "100x", "-to", "webp", filepath.Join(dir, "photo.*")}, "multiple inputs map"},
 		{"empty output", []string{"-to", "webp", input, ""}, "output must not be empty"},
 		{"missing size", []string{"-size"}, "flag needs an argument"},
+		{"missing scaled divisor", []string{"-scaled"}, "flag needs an argument"},
+		{"zero scaled divisor", []string{"-scaled", "0", input}, "scaled divisor must be a positive integer"},
+		{"noninteger scaled divisor", []string{"-scaled", "2.5", input}, "scaled divisor must be a positive integer"},
 		{"unknown flag", []string{"-unknown", "-to", "webp", input}, "flag provided but not defined"},
 		{"missing quality", []string{"-q"}, "flag needs an argument"},
 		{"empty quality", []string{"-q", "", "-to", "jpeg", input}, "quality must be an integer between 0 and 100"},
@@ -817,6 +827,16 @@ func TestRealResize(t *testing.T) {
 			})
 		}
 	}
+	t.Run("scaled", func(t *testing.T) {
+		var stderr bytes.Buffer
+		if err := run([]string{"-scaled", "3", "-to", "png", input}, io.Discard, &stderr); err != nil {
+			t.Fatalf("%v: %s", err, &stderr)
+		}
+		output, err := exec.Command(magick, "identify", "-format", "%wx%h", filepath.Join(dir, "input_x0.3.png")).CombinedOutput()
+		if err != nil || string(output) != "67x33" {
+			t.Fatalf("dimensions = %q, error = %v", output, err)
+		}
+	})
 	t.Run("inferred png", func(t *testing.T) {
 		var stderr bytes.Buffer
 		if err := run([]string{"-size", "100x", input}, io.Discard, &stderr); err != nil {

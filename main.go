@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-const usage = `Usage: qic [-to format] [-size geometry] [-q quality] [-screen] [-no-suffix] <input> [output]
+const usage = `Usage: qic [-to format] [-size geometry] [-scaled divisor] [-q quality] [-screen] [-no-suffix] <input> [output]
 
 Formats:
   webp  lossless WebP, maximum standard compression effort
@@ -27,6 +27,8 @@ Options:
                   input's extension (including .jpg for JPEG).
   -size geometry  Fit within the given dimensions without upscaling, e.g.
                   100x, x100, or 100x100. Passed to magick -resize with >.
+  -scaled divisor Downscale by the given integer factor, e.g. 3 reduces each
+                  dimension to one third.
   -q quality      Set AVIF or JPEG quality (0-100). Defaults: 62 for AVIF,
                   75 for AVIF with -screen, and 85 for JPEG.
   -screen         Use AVIF screenshot settings: 10-bit 4:4:4, speed 1, and
@@ -60,6 +62,15 @@ func run(args []string, stdout, stderr io.Writer) error {
 	noSuffix := flags.Bool("no-suffix", false, "omit option suffixes from generated output names")
 	screen := flags.Bool("screen", false, "AVIF screenshot settings (10-bit 4:4:4, quality 75, speed 1)")
 	size := flags.String("size", "", "maximum dimensions, resized without upscaling")
+	scaled := 0
+	flags.Func("scaled", "downscale by the given integer factor", func(value string) error {
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 1 {
+			return errors.New("scaled divisor must be a positive integer")
+		}
+		scaled = n
+		return nil
+	})
 	format := ""
 	flags.Func("to", "output format (default: input format)", func(value string) error {
 		switch value {
@@ -138,7 +149,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 			}
 		}
 	}
-	outputs, err := planOutputs(inputs, formats, format == "", output, *size, qualities, *noSuffix)
+	outputs, err := planOutputs(inputs, formats, format == "", output, *size, scaled, qualities, *noSuffix)
 	if err != nil {
 		return err
 	}
@@ -164,11 +175,11 @@ func run(args []string, stdout, stderr io.Writer) error {
 			encoderQuality = "100"
 		}
 		if *screen {
-			if err := convertScreenAVIF(encoder, screenEncoder, input, outputs[i], *size, encoderQuality, stderr); err != nil {
+			if err := convertScreenAVIF(encoder, screenEncoder, input, outputs[i], *size, scaled, encoderQuality, stderr); err != nil {
 				return err
 			}
 		} else {
-			if err := convert(encoder, formats[i], input, outputs[i], *size, encoderQuality, stderr); err != nil {
+			if err := convert(encoder, formats[i], input, outputs[i], *size, scaled, encoderQuality, stderr); err != nil {
 				return err
 			}
 		}
@@ -325,7 +336,7 @@ func escapeGlobPath(path string) string {
 	return escaped.String()
 }
 
-func planOutputs(inputs, formats []string, preserveExtension bool, output, size string, qualities []string, noSuffix bool) ([]string, error) {
+func planOutputs(inputs, formats []string, preserveExtension bool, output, size string, scaled int, qualities []string, noSuffix bool) ([]string, error) {
 	outdir, outfile := "", ""
 	if output != "" {
 		info, err := os.Stat(output)
@@ -357,6 +368,9 @@ func planOutputs(inputs, formats []string, preserveExtension bool, output, size 
 		if !noSuffix {
 			if size != "" {
 				base += "_" + size
+			}
+			if scaled != 0 {
+				base += "_x" + strconv.FormatFloat(1/float64(scaled), 'f', 1, 64)
 			}
 			if qualities[i] != "" {
 				base += "_q" + qualities[i]
@@ -400,7 +414,7 @@ func planOutputs(inputs, formats []string, preserveExtension bool, output, size 
 	return outputs, nil
 }
 
-func convert(encoder, format, input, output, size, quality string, stderr io.Writer) error {
+func convert(encoder, format, input, output, size string, scaled int, quality string, stderr io.Writer) error {
 	temp, err := os.CreateTemp(filepath.Dir(output), ".qic-*."+format)
 	if err != nil {
 		return fmt.Errorf("prepare output %q: %w", output, err)
@@ -414,6 +428,11 @@ func convert(encoder, format, input, output, size, quality string, stderr io.Wri
 	args := []string{input}
 	if size != "" {
 		args = append(args, "-resize", size+">")
+	}
+	if scaled != 0 {
+		percentage := strconv.FormatFloat(100/float64(scaled), 'f', 6, 64)
+		percentage = strings.TrimRight(strings.TrimRight(percentage, "0"), ".")
+		args = append(args, "-resize", percentage+"%")
 	}
 	if quality != "" {
 		args = append(args, "-quality", quality)
@@ -443,7 +462,7 @@ func convert(encoder, format, input, output, size, quality string, stderr io.Wri
 	return nil
 }
 
-func convertScreenAVIF(magick, avifenc, input, output, size, quality string, stderr io.Writer) error {
+func convertScreenAVIF(magick, avifenc, input, output, size string, scaled int, quality string, stderr io.Writer) error {
 	pngTemp, err := os.CreateTemp(filepath.Dir(output), ".qic-*.png")
 	if err != nil {
 		return fmt.Errorf("prepare screenshot input %q: %w", input, err)
@@ -470,6 +489,11 @@ func convertScreenAVIF(magick, avifenc, input, output, size, quality string, std
 	magickArgs := []string{input}
 	if size != "" {
 		magickArgs = append(magickArgs, "-resize", size+">")
+	}
+	if scaled != 0 {
+		percentage := strconv.FormatFloat(100/float64(scaled), 'f', 6, 64)
+		percentage = strings.TrimRight(strings.TrimRight(percentage, "0"), ".")
+		magickArgs = append(magickArgs, "-resize", percentage+"%")
 	}
 	magickArgs = append(magickArgs, pngPath)
 	magickCmd := exec.Command(magick, magickArgs...)
