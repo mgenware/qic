@@ -382,7 +382,7 @@ func TestScreenAVIFConversion(t *testing.T) {
 				if i == 1 {
 					tune = "tune=ssim"
 				}
-				want := []string{"-y", "444", "-d", "10", "-q", tt.quality, "-s", "1", "-a", tune}
+				want := []string{"-y", "444", "-d", "10", "-q", tt.quality, "-s", "0", "-a", tune}
 				if !reflect.DeepEqual(avifencArgs[offset:offset+len(want)], want) {
 					t.Fatalf("encoder arguments = %q, want prefix %q", avifencArgs[offset:offset+len(want)], want)
 				}

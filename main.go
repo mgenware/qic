@@ -35,7 +35,7 @@ Options:
   -size-cap-q size_kb:quality
                   If output exceeds size_kb (1 KB = 1000 bytes), retry once
                   with the specified AVIF or JPEG quality, e.g. 300:62.
-  -screen         Use AVIF screenshot settings: 10-bit 4:4:4, speed 1, and
+  -screen         Use AVIF screenshot settings: 10-bit 4:4:4, speed 0 (slowest), and
                   quality 75 by default. Uses tune=iq, falling back to
                   tune=ssim if rejected. Requires avifenc.
   -no-suffix      Omit size and quality suffixes from generated output names.
@@ -66,7 +66,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	flags.Usage = func() { fmt.Fprint(stderr, usage) }
 	destroy := flags.Bool("destroy", false, "delete each input after its conversion succeeds")
 	noSuffix := flags.Bool("no-suffix", false, "omit option suffixes from generated output names")
-	screen := flags.Bool("screen", false, "AVIF screenshot settings (10-bit 4:4:4, quality 75, speed 1)")
+	screen := flags.Bool("screen", false, "AVIF screenshot settings (10-bit 4:4:4, quality 75, speed 0)")
 	size := flags.String("size", "", "maximum dimensions, resized without upscaling")
 	scale := float64(0)
 	flags.Func("scale", "resize image by a positive multiplier or ratio", func(value string) error {
@@ -583,7 +583,7 @@ func convertScreenAVIF(magick, avifenc, input, output, size string, scale float6
 	}
 
 	encode := func(tune string) ([]byte, error) {
-		args := []string{"-y", "444", "-d", "10", "-q", quality, "-s", "1", "-a", "tune=" + tune, pngPath, avifPath}
+		args := []string{"-y", "444", "-d", "10", "-q", quality, "-s", "0", "-a", "tune=" + tune, pngPath, avifPath}
 		output, err := exec.Command(avifenc, args...).CombinedOutput()
 		if len(output) > 0 {
 			if _, writeErr := stderr.Write(output); writeErr != nil {
